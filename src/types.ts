@@ -35,6 +35,6 @@ export type ImageBody = NativeRecord & { ImageRootGraphic?: Graphic };
 export type ImageUpload = { image_id: number; image_uuid: string; svg_content?: string };
 export type SavedCanvas = { canvasId: string; legacyCanvasId?: number };
 export type CanvasSummary = { canvasId: string; canvasLegacyId: number; name: string; createdOn?: string; lastModifiedOn?: string };
-export type CanvasPage = { canvases: CanvasSummary[]; [key: string]: unknown };
+export type CanvasPage = { canvases: CanvasSummary[]; nextStart?: string | null; [key: string]: unknown };
 export type Project = { _id?: string; title?: string; canvasId?: number; isShared?: boolean; visibility?: string; [key: string]: unknown };
 export type Placement = { name: string; width: number; height: number; x?: number; y?: number; visible?: boolean };

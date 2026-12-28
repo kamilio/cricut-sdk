@@ -8,4 +8,7 @@ export * from "./types.js";
 export * from "./native.js";
 export * from "./api-map.js";
 
-export function createCricutSDK(options: CricutClientOptions = {}) { return createSDK(createRoot(new CricutCloudClient(options))); }
+export function createCricutSDK(options: CricutClientOptions = {}) {
+  const commands = createRoot(new CricutCloudClient(options));
+  return createSDK<typeof commands.__agentKitGroupTypeInfo>(commands);
+}

@@ -1,7 +1,7 @@
 import { defineCommand, defineGroup, S } from "toolcraft";
 import { readFile, writeFile } from "node:fs/promises";
 import { basename, extname } from "node:path";
-import { authStatus } from "./auth.js";
+import { authStatus, login, saveSession } from "./auth.js";
 import { CricutCloudClient, projectUrl } from "./client.js";
 import { apiMap } from "./api-map.js";
 import { decodeCanvas, encodeCanvas, nativeType, NATIVE_SCHEMA_VERSION } from "./native.js";
@@ -17,29 +17,43 @@ export function createRoot(client = new CricutCloudClient()) {
       defineCommand({ name: "map", description: "Show verified endpoints", params: S.Object({}), handler: async () => apiMap }),
       defineCommand({ name: "schema", description: "Show a native Protobuf message schema", positional: ["type"], params: S.Object({ type: S.String({ default: "CanvasBody" }) }), handler: async ({ params }) => ({ version: NATIVE_SCHEMA_VERSION, schema: nativeType(params.type).toJSON() }) })
     ] }),
-    defineGroup({ name: "auth", description: "Inspect session status without exposing credentials", children: [
-      defineCommand({ name: "status", description: "Use CRICUT_ACCESS_TOKEN or the signed-in desktop session", params: S.Object({}), handler: async () => authStatus(await client.getAuth()) })
+    defineGroup({ name: "auth", description: "Sign in and inspect session status without exposing credentials", children: [
+      defineCommand({ name: "login", description: "Sign in with Google Chrome, optionally using CRICUT_EMAIL and CRICUT_PASSWORD, and save a local session", params: S.Object({}), handler: async () => {
+        const auth = await login(process.env.CRICUT_EMAIL, process.env.CRICUT_PASSWORD);
+        await saveSession(auth);
+        return { ...authStatus(auth), session: ".cricut-session.json", environmentTokenOverridesSession: Boolean(process.env.CRICUT_ACCESS_TOKEN) };
+      } }),
+      defineCommand({ name: "status", description: "Inspect the environment token, saved local session, or desktop session", params: S.Object({}), handler: async () => authStatus(await client.getAuth()) })
     ] }),
     defineGroup({ name: "canvases", description: "Read, save, and verify native canvases", children: [
+      defineCommand({ name: "delete", description: "Delete the specified saved canvas", positional: ["id"], params: S.Object({ id }), handler: async ({ params }) => { await client.deleteCanvas(params.id); return { canvasId: params.id, deleted: true }; } }),
       defineCommand({ name: "list", description: "List a page of saved canvases", params: S.Object({ start: S.Optional(S.String()) }), handler: async ({ params }) => client.listCanvases(params.start) }),
-      defineCommand({ name: "get", description: "Read a native canvas as JSON or save its binary", positional: ["id"], params: S.Object({ id, output: S.Optional(file) }), handler: async ({ params }) => { if (params.output) { await writeFile(params.output, await client.getCanvasBytes(params.id)); return { output: params.output }; } return client.getCanvas(params.id); } }),
+      defineCommand({ name: "get", description: "Read a native canvas as JSON or save its binary", positional: ["id"], params: S.Object({ id, destination: S.Optional(file) }), handler: async ({ params }) => { if (params.destination) { await writeFile(params.destination, await client.getCanvasBytes(params.id), { flag: "wx" }); return { output: params.destination }; } return client.getCanvas(params.id); } }),
       defineCommand({ name: "create", description: "Create a new project from native JSON or Protobuf", positional: ["file"], params: S.Object({ file }), handler: async ({ params }) => client.createCanvas(await canvasFile(params.file)) }),
       defineCommand({ name: "update", description: "Replace the specified canvas with native JSON or Protobuf", positional: ["id", "file"], params: S.Object({ id, file }), handler: async ({ params }) => { await client.updateCanvas(params.id, await canvasFile(params.file)); return { canvasId: params.id }; } }),
       defineCommand({ name: "verify", description: "Compare a saved canvas with a local native file", positional: ["id", "file"], params: S.Object({ id, file }), handler: async ({ params }) => client.verifyCanvas(params.id, await canvasFile(params.file)) }),
       defineCommand({ name: "preview", description: "Set the canvas preview image", positional: ["id", "file"], params: S.Object({ id, file }), handler: async ({ params }) => { await client.setPreview(params.id, new Blob([await readFile(params.file)], { type: /\.jpe?g$/i.test(params.file) ? "image/jpeg" : "image/png" })); return { canvasId: params.id }; } })
     ] }),
     defineGroup({ name: "images", description: "Upload and inspect Print Then Cut artwork", children: [
+      defineCommand({ name: "delete", description: "Remove an uploaded image from the library and delete its native file", params: S.Object({ id: S.Number({ jsonType: "integer", maximum: -1 }), uuid: id }), handler: async ({ params }) => { await client.deleteImage(params.id, params.uuid); return { imageId: params.id, deleted: true }; } }),
       defineCommand({ name: "upload", description: "Upload a transparent PNG as a Print Then Cut image", positional: ["file"], params: S.Object({ file, name: S.Optional(S.String()) }), handler: async ({ params }) => client.uploadImage(new Blob([await readFile(params.file)], { type: "image/png" }), params.name || basename(params.file)) }),
-      defineCommand({ name: "get", description: "Read uploaded native image data; negative image IDs are valid", params: S.Object({ id: S.Number({ jsonType: "integer" }), uuid: id, output: S.Optional(file) }), handler: async ({ params }) => { if (params.output) { await writeFile(params.output, await client.getImageBytes(params.id, params.uuid)); return { output: params.output }; } return client.getImage(params.id, params.uuid); } })
+      defineCommand({ name: "get", description: "Read uploaded native image data; negative image IDs are valid", params: S.Object({ id: S.Number({ jsonType: "integer" }), uuid: id, destination: S.Optional(file) }), handler: async ({ params }) => { if (params.destination) { await writeFile(params.destination, await client.getImageBytes(params.id, params.uuid), { flag: "wx" }); return { output: params.destination }; } return client.getImage(params.id, params.uuid); } })
     ] }),
     defineGroup({ name: "projects", description: "Look up saved projects and opening links", children: [
       defineCommand({ name: "get", description: "Get project details", positional: ["id"], params: S.Object({ id }), handler: async ({ params }) => client.getProject(params.id) }),
       defineCommand({ name: "identify", description: "Resolve a legacy canvas ID to its project", positional: ["canvasId"], params: S.Object({ canvasId: S.Number({ jsonType: "integer", minimum: 1 }) }), handler: async ({ params }) => { const projectId = await client.getProjectId(params.canvasId); return { projectId, url: projectUrl(projectId) }; } }),
       defineCommand({ name: "link", description: "Produce an opening link without launching the app", positional: ["id"], params: S.Object({ id }), handler: async ({ params }) => ({ url: projectUrl(params.id) }) })
     ] }),
+    defineGroup({ name: "paths", description: "Encrypt or decode authored paths using the installed Cricut path helper", children: [
+      ...(["encrypt", "parse"] as const).map(operation => defineCommand({ name: operation, description: `${operation} a JSON array of path strings`, positional: ["file"], params: S.Object({ file, destination: S.Optional(file) }), handler: async ({ params }) => {
+        const paths = await client.cutPaths(JSON.parse(await readFile(params.file, "utf8")), operation);
+        if (params.destination) { await writeFile(params.destination, JSON.stringify(paths, null, 2), { flag: "wx" }); return { output: params.destination }; }
+        return paths;
+      } }))
+    ] }),
     defineGroup({ name: "native", description: "Convert native files locally without Design Space installed", children: [
-      defineCommand({ name: "encode", description: "Encode canvas JSON as Cricut Protobuf", positional: ["file", "output"], params: S.Object({ file, output: file }), handler: async ({ params }) => { await writeFile(params.output, encodeCanvas(JSON.parse(await readFile(params.file, "utf8")))); return { output: params.output }; } }),
-      defineCommand({ name: "decode", description: "Decode native canvas Protobuf", positional: ["file"], params: S.Object({ file, output: S.Optional(file) }), handler: async ({ params }) => { const value = decodeCanvas(await readFile(params.file)); if (params.output) { await writeFile(params.output, JSON.stringify(value, null, 2)); return { output: params.output }; } return value; } })
+      defineCommand({ name: "encode", description: "Encode canvas JSON as Cricut Protobuf", positional: ["file", "destination"], params: S.Object({ file, destination: file }), handler: async ({ params }) => { await writeFile(params.destination, encodeCanvas(JSON.parse(await readFile(params.file, "utf8"))), { flag: "wx" }); return { output: params.destination }; } }),
+      defineCommand({ name: "decode", description: "Decode native canvas Protobuf", positional: ["file"], params: S.Object({ file, destination: S.Optional(file) }), handler: async ({ params }) => { const value = decodeCanvas(await readFile(params.file)); if (params.destination) { await writeFile(params.destination, JSON.stringify(value, null, 2), { flag: "wx" }); return { output: params.destination }; } return value; } })
     ] })
   ] });
 }

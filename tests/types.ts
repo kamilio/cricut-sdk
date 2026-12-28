@@ -1,0 +1,20 @@
+import { createCricutSDK, CricutCloudClient, type CanvasPage, type Canvas } from '../dist/index.js';
+const sdk = createCricutSDK();
+const listed: Promise<CanvasPage> = sdk.canvases.list({});
+async function paginate() {
+  const page = await sdk.canvases.list({});
+  if (page.nextStart) await sdk.canvases.list({ start: page.nextStart });
+}
+const canvas: Promise<Canvas> = new CricutCloudClient().getCanvas('canvas-id');
+const link: Promise<{ url: string }> = sdk.projects.link({ id: 'project-id' });
+const paths: Promise<string[] | { output: string }> = sdk.paths.encrypt({ file: 'paths.json' });
+const encoded: Promise<{ output: string }> = sdk.native.encode({ file: 'canvas.json', destination: 'canvas.pb' });
+// @ts-expect-error An image ID must be numeric.
+sdk.images.get({ id: '12', uuid: 'image-uuid' });
+// @ts-expect-error A resource ID is required.
+sdk.canvases.get({});
+// @ts-expect-error Unknown commands must not typecheck.
+sdk.canvases.nonexistent({});
+// @ts-expect-error Native encoding requires a destination file.
+sdk.native.encode({ file: 'canvas.json' });
+void listed; void canvas; void link; void paths; void encoded; void paginate;

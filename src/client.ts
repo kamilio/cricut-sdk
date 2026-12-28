@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { isDeepStrictEqual } from "node:util";
 import { resolveAuth } from "./auth.js";
 import { decodeCanvas, decodeImage, encodeCanvas, processCutPaths } from "./native.js";
 import type { Canvas, CanvasPage, CricutAuth, ImageBody, ImageUpload, Project, SavedCanvas } from "./types.js";
@@ -6,34 +7,59 @@ import type { Canvas, CanvasPage, CricutAuth, ImageBody, ImageUpload, Project, S
 export const CRICUT_API_URL = "https://apis.cricut.com";
 export const CANVAS_MEDIA_TYPE = "application/vnd.cricut.canvas-v5+protobuf";
 export const IMAGE_MEDIA_TYPE = "application/vnd.cricut.image-v5+protobuf";
-export type CricutClientOptions = { getAuth?: () => Promise<CricutAuth> | CricutAuth; fetch?: typeof fetch; clientVersion?: string };
-const segment = (value: string | number) => encodeURIComponent(String(value));
+export type CricutClientOptions = { getAuth?: () => Promise<CricutAuth> | CricutAuth; fetch?: typeof fetch; clientVersion?: string; timeoutMs?: number };
+const segment = (value: string | number) => {
+  assert((typeof value === "string" && value.trim() && value !== "." && value !== "..") ||
+    (typeof value === "number" && Number.isSafeInteger(value)), "A nonempty resource ID is required");
+  return encodeURIComponent(String(value));
+};
+
+export class CricutHttpError extends Error {
+  constructor(readonly status: number, readonly method: string, readonly path: string, readonly retryAfter: string | null) {
+    super(`Cricut ${method} ${path}: HTTP ${status}`);
+    this.name = "CricutHttpError";
+  }
+}
 
 export class CricutCloudClient {
   readonly getAuth: () => Promise<CricutAuth> | CricutAuth;
   private readonly fetcher: typeof fetch;
   private readonly clientVersion: string;
-  private pathSettings?: Record<string, string>;
+  private readonly timeoutMs: number;
   constructor(options: CricutClientOptions = {}) {
     this.getAuth = options.getAuth || resolveAuth;
     this.fetcher = options.fetch || fetch;
-    this.clientVersion = options.clientVersion || "9.83.76";
+    this.clientVersion = options.clientVersion || "10.16.114";
+    this.timeoutMs = options.timeoutMs ?? 30000;
+    assert(Number.isSafeInteger(this.timeoutMs) && this.timeoutMs > 0, "timeoutMs must be a positive integer");
   }
 
   async request(endpoint: string, options: RequestInit = {}): Promise<Response> {
+    return this.requestWithAuth(endpoint, options, await this.getAuth());
+  }
+
+  private async requestWithAuth(endpoint: string, options: RequestInit, auth: CricutAuth): Promise<Response> {
     assert(endpoint.startsWith("/") && !endpoint.startsWith("//"), "Use a relative Cricut API path");
     const url = new URL(endpoint, CRICUT_API_URL);
     assert.equal(url.origin, CRICUT_API_URL, "Credentials are restricted to the Cricut API origin");
-    const auth = await this.getAuth();
     assert(auth.accessToken, "Cricut access token is missing");
-    assert(!auth.expiresAt || auth.expiresAt > Date.now(), "Cricut session expired; sign in to Design Space again or supply a fresh token");
+    assert(auth.expiresAt === undefined || (Number.isFinite(auth.expiresAt) && auth.expiresAt > Date.now()), "Cricut session expired; sign in to Design Space again or supply a fresh token");
     const headers = new Headers(options.headers);
     headers.set("Authorization", `Bearer ${auth.accessToken}`);
     headers.set("X-Cricut-Client", `design3.appdesign@${this.clientVersion}`);
     if (!headers.has("Accept")) headers.set("Accept", "application/json");
-    const response = await this.fetcher(url, { ...options, headers, redirect: "error" });
-    if (!response.ok) await response.body?.cancel();
-    assert(response.ok, `Cricut ${options.method || "GET"} ${url.pathname}: HTTP ${response.status}`);
+    const deadline = AbortSignal.timeout(this.timeoutMs);
+    const signal = options.signal ? AbortSignal.any([options.signal, deadline]) : deadline;
+    let response: Response;
+    try { response = await this.fetcher(url, { ...options, headers, signal, redirect: "error" }); }
+    catch {
+      if (signal.aborted) throw new Error("Cricut request timed out or was cancelled");
+      throw new Error("Cricut request failed before a response was received");
+    }
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
+      throw new CricutHttpError(response.status, options.method || "GET", url.pathname, response.headers.get("Retry-After"));
+    }
     return response;
   }
 
@@ -41,16 +67,24 @@ export class CricutCloudClient {
     return (await this.request(`/canvas/v5/canvases${start === undefined ? "" : `?start=${segment(start)}`}`)).json();
   }
   async cutPaths(paths: string[], operation: "encrypt" | "parse"): Promise<string[]> {
-    if (!this.pathSettings) {
-      const auth = await this.getAuth(), claims = JSON.parse(Buffer.from(auth.accessToken.split(".")[1], "base64url").toString());
-      const settings = await (await this.request("/v4/Users/Settings", { headers: { "X-Local-ID": "0" } })).json();
-      settings.settings3 = `${claims["https://apis.cricut.com/claims/cricut-user-id"]}design3.appdesign@${this.clientVersion}`;
-      this.pathSettings = settings;
-    }
-    return processCutPaths(paths, this.pathSettings!, operation);
+    const auth = await this.getAuth();
+    let userId: unknown;
+    try { userId = JSON.parse(Buffer.from(auth.accessToken.split(".")[1], "base64url").toString())["https://apis.cricut.com/claims/cricut-user-id"]; }
+    catch { throw new Error("Cut paths require a Cricut token with a user ID claim"); }
+    assert((typeof userId === "number" && Number.isSafeInteger(userId) && userId > 0) ||
+      (typeof userId === "string" && /^[1-9][0-9]*$/.test(userId)), "Cut paths require a Cricut user ID");
+    // Settings are account-specific. Never reuse one account's settings after getAuth changes.
+    const settings = await (await this.requestWithAuth("/v4/Users/Settings", { headers: { "X-Local-ID": "0" } }, auth)).json();
+    settings.settings3 = `${userId}design3.appdesign@${this.clientVersion}`;
+    return processCutPaths(paths, settings, operation);
   }
   async getCanvasBytes(canvasId: string): Promise<Uint8Array> {
-    return new Uint8Array(await (await this.request(`/canvas/v5/canvases/${segment(canvasId)}`, { headers: { Accept: CANVAS_MEDIA_TYPE } })).arrayBuffer());
+    const response = await this.request(`/canvas/v5/canvases/${segment(canvasId)}`, { headers: { Accept: CANVAS_MEDIA_TYPE } });
+    if (response.headers.get("Content-Type")?.split(";")[0].trim() !== CANVAS_MEDIA_TYPE) {
+      await response.body?.cancel();
+      throw new Error("Cricut returned an unexpected canvas content type");
+    }
+    return new Uint8Array(await response.arrayBuffer());
   }
   async getCanvas(canvasId: string): Promise<Canvas> { return decodeCanvas(await this.getCanvasBytes(canvasId)); }
   async createCanvas(canvas: Canvas): Promise<SavedCanvas> {
@@ -62,27 +96,50 @@ export class CricutCloudClient {
     const response = await this.request(`/canvas/v5/canvases/${segment(canvasId)}?saveReason=MANUAL_SAVE`, { method: "PUT", headers: { "Content-Type": CANVAS_MEDIA_TYPE }, body: Buffer.from(encodeCanvas(canvas)) });
     await response.body?.cancel();
   }
+  async deleteCanvas(canvasId: string): Promise<void> {
+    const response = await this.request(`/canvas/v5/canvases/${segment(canvasId)}`, { method: "DELETE" });
+    await response.body?.cancel();
+  }
   async verifyCanvas(canvasId: string, expected: Canvas): Promise<{ ok: true; canvasId: string }> {
-    assert.deepEqual(await this.getCanvas(canvasId), decodeCanvas(encodeCanvas(expected)));
+    const actual = await this.getCanvas(canvasId);
+    assert(isDeepStrictEqual(actual, decodeCanvas(encodeCanvas(expected))), "Saved canvas differs from the expected native data");
     return { ok: true, canvasId };
   }
   async setPreview(canvasId: string, image: Blob): Promise<void> {
     assert(["image/png", "image/jpeg"].includes(image.type), "Preview must be PNG or JPEG");
+    await validateImage(image);
     const response = await this.request(`/canvas/v5/canvases/${segment(canvasId)}/preview`, { method: "PUT", headers: { "Content-Type": image.type }, body: image });
     await response.body?.cancel();
   }
   async uploadImage(image: Blob, name: string): Promise<ImageUpload> {
     assert(image.type === "image/png", "Use a transparent PNG for Print Then Cut uploads");
+    assert(typeof name === "string" && name.trim(), "Image name is required");
+    await validateImage(image);
     const form = new FormData();
     form.append("image", image, name);
     return (await this.request("/imagegenerator/v3/uploads/images?trace_option=print", { method: "POST", body: form })).json();
   }
+  async deleteImage(imageId: number, imageUuid: string): Promise<void> {
+    assert(Number.isSafeInteger(imageId) && imageId < 0, "An uploaded image has a negative image ID");
+    // Design Space removes the library entry separately from the uploaded native file.
+    const resource = `/imageupload/v1/Images/user/${segment(imageId)}/${segment(imageUuid)}`;
+    const removed = await this.request(`/content/Images/removemy?imageId=${segment(imageId)}`);
+    assert(await removed.json() === true, "Cricut did not confirm removal from the image library");
+    const response = await this.request(resource, { method: "DELETE" });
+    await response.body?.cancel();
+  }
   async getImageBytes(imageId: number, imageUuid: string): Promise<Uint8Array> {
-    assert(Number.isInteger(imageId) && imageId !== 0, "A nonzero image ID is required");
-    return new Uint8Array(await (await this.request(`/canvas/v5/images/${segment(imageId)}/${segment(imageUuid)}`, { headers: { Accept: IMAGE_MEDIA_TYPE } })).arrayBuffer());
+    assert(Number.isSafeInteger(imageId) && imageId !== 0, "A nonzero image ID is required");
+    const response = await this.request(`/canvas/v5/images/${segment(imageId)}/${segment(imageUuid)}`, { headers: { Accept: IMAGE_MEDIA_TYPE } });
+    if (response.headers.get("Content-Type")?.split(";")[0].trim() !== IMAGE_MEDIA_TYPE) {
+      await response.body?.cancel();
+      throw new Error("Cricut returned an unexpected image content type");
+    }
+    return new Uint8Array(await response.arrayBuffer());
   }
   async getImage(imageId: number, imageUuid: string): Promise<ImageBody> { return decodeImage(await this.getImageBytes(imageId, imageUuid)); }
   async getProjectId(legacyCanvasId: number): Promise<string> {
+    assert(Number.isSafeInteger(legacyCanvasId) && legacyCanvasId > 0, "A positive legacy canvas ID is required");
     const result = await (await this.request(`/projects/Projects/canvasId/${segment(legacyCanvasId)}/projectId`)).json() as { id: string };
     return result.id;
   }
@@ -94,3 +151,15 @@ export class CricutCloudClient {
 }
 
 export function projectUrl(projectId: string): string { return `https://design.cricut.com/landing/project-detail/${segment(projectId)}`; }
+
+
+async function validateImage(image: Blob): Promise<void> {
+  const header = Buffer.from(await image.slice(0, 24).arrayBuffer());
+  if (image.type === "image/png") {
+    assert(image.size >= 33 && header.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) &&
+      header.toString("ascii", 12, 16) === "IHDR" && header.readUInt32BE(16) > 0 && header.readUInt32BE(20) > 0,
+      "The file is not a PNG with valid dimensions");
+  } else {
+    assert(image.size >= 4 && header[0] === 255 && header[1] === 216 && header[2] === 255, "The file is not a JPEG");
+  }
+}

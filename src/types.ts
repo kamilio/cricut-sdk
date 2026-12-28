@@ -1,0 +1,40 @@
+export type CricutAuth = { accessToken: string; expiresAt?: number; userUuid?: string };
+export type Matrix = { A?: number; B?: number; C?: number; D?: number; E?: number; F?: number };
+export type Size = { Width?: number; Height?: number };
+export type NativeRecord = { [field: string]: unknown };
+export type ImageSource = NativeRecord & { ImageSourceId?: number; ImageSourceUuid?: string; ImageSourceName?: string; UserUuid?: string };
+export type BitmapFill = NativeRecord & { FillBitmapAdjustment?: Matrix; FillBitmapToLayerNativeSize?: Size };
+export type NativeLayer = NativeRecord & {
+  GraphicId?: string;
+  LayerName?: string;
+  LayerOutputType?: number;
+  OriginalOutputType?: number;
+  LayerImageDetails?: ImageSource[];
+  LayerNativeSize?: Size;
+  LayerContourDetails?: NativeRecord;
+  LayerData?: Uint8Array | string;
+  LayerFill?: NativeRecord & { FillBitmap?: BitmapFill };
+};
+export type Graphic = NativeRecord & {
+  GraphicId?: string;
+  DisplayName?: string;
+  Visible?: boolean;
+  Transform?: Matrix;
+  NativeSize?: Size;
+  GraphicContainer?: NativeRecord & { Children?: Graphic[]; GraphicGroup?: NativeRecord };
+  LayerGraphic?: NativeLayer;
+};
+export type Canvas = NativeRecord & {
+  CanvasName?: string;
+  CanvasType?: number;
+  CanvasSize?: Size;
+  CanvasRootGraphic?: Graphic;
+  IsAutoSaveEnabled?: { value?: boolean };
+};
+export type ImageBody = NativeRecord & { ImageRootGraphic?: Graphic };
+export type ImageUpload = { image_id: number; image_uuid: string; svg_content?: string };
+export type SavedCanvas = { canvasId: string; legacyCanvasId?: number };
+export type CanvasSummary = { canvasId: string; canvasLegacyId: number; name: string; createdOn?: string; lastModifiedOn?: string };
+export type CanvasPage = { canvases: CanvasSummary[]; [key: string]: unknown };
+export type Project = { _id?: string; title?: string; canvasId?: number; isShared?: boolean; visibility?: string; [key: string]: unknown };
+export type Placement = { name: string; width: number; height: number; x?: number; y?: number; visible?: boolean };

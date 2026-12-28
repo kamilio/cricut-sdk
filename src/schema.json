@@ -1,0 +1,2014 @@
+{
+  "nested": {
+    "AlignmentTypeEnum": {
+      "fields": {}
+    },
+    "AttachedGraphic": {
+      "fields": {}
+    },
+    "Bitmap": {
+      "fields": {
+        "BitmapFillImageLayerId": {
+          "id": 1,
+          "type": "uint32",
+          "rule": "repeated"
+        },
+        "BitmapFillSingleSetGroupId": {
+          "id": 2,
+          "type": "int32"
+        },
+        "PreviewUrls": {
+          "id": 3,
+          "type": "uint32"
+        },
+        "PreviewMetaData": {
+          "id": 4,
+          "type": "BitmapMetaData"
+        },
+        "PrintMetaData": {
+          "id": 5,
+          "type": "BitmapMetaData"
+        },
+        "FillBitmapAdjustment": {
+          "id": 6,
+          "type": "Matrix"
+        },
+        "FillBitmapToLayerNativeSize": {
+          "id": 7,
+          "type": "SizeF64"
+        },
+        "FillBitmapMirrorHorizontal": {
+          "id": 8,
+          "type": "bool"
+        },
+        "FillBitmapMirrorVertical": {
+          "id": 9,
+          "type": "bool"
+        },
+        "FillBitmapType": {
+          "id": 10,
+          "type": "Bitmap_FillBitmapType"
+        },
+        "BitmapAdjustments": {
+          "id": 11,
+          "type": "BitmapAdjustments"
+        },
+        "ImageSourceUuid": {
+          "id": 12,
+          "type": "string"
+        }
+      }
+    },
+    "BitmapAdjustments": {
+      "fields": {
+        "BrightnessValue": {
+          "id": 1,
+          "type": "double"
+        },
+        "ContrastValue": {
+          "id": 2,
+          "type": "double"
+        },
+        "IntensityValue": {
+          "id": 3,
+          "type": "double"
+        },
+        "IsInvert": {
+          "id": 4,
+          "type": "bool"
+        },
+        "FilterName": {
+          "id": 5,
+          "type": "string"
+        }
+      }
+    },
+    "BitmapMetaData": {
+      "fields": {
+        "FileName": {
+          "id": 1,
+          "type": "string"
+        },
+        "FillSize": {
+          "id": 2,
+          "type": "SizeF64"
+        }
+      }
+    },
+    "Border": {
+      "fields": {
+        "Width": {
+          "id": 1,
+          "type": "double"
+        },
+        "Color": {
+          "id": 2,
+          "type": "string"
+        }
+      }
+    },
+    "Circle": {
+      "fields": {
+        "Radius": {
+          "id": 1,
+          "type": "double"
+        },
+        "Center": {
+          "id": 2,
+          "type": "Point"
+        }
+      }
+    },
+    "StickerTypeEnum": {
+      "fields": {}
+    },
+    "DifferenceGraphic": {
+      "fields": {
+        "Cache": {
+          "id": 1,
+          "type": "Cache"
+        }
+      }
+    },
+    "FillBitmapTypeEnum": {
+      "fields": {}
+    },
+    "FillRuleEnum": {
+      "fields": {}
+    },
+    "FillTypeEnum": {
+      "fields": {}
+    },
+    "FlattenedGraphic": {
+      "fields": {}
+    },
+    "FontTypeEnum": {
+      "fields": {}
+    },
+    "GlyphGraphic": {
+      "fields": {
+        "Value": {
+          "id": 1,
+          "type": "string"
+        },
+        "YOffset": {
+          "id": 2,
+          "type": "int32"
+        }
+      }
+    },
+    "Graphic": {
+      "fields": {
+        "Transform": {
+          "id": 1,
+          "type": "Matrix"
+        },
+        "Visible": {
+          "id": 2,
+          "type": "bool"
+        },
+        "LockedType": {
+          "id": 3,
+          "type": "Graphic_LockedType"
+        },
+        "DisplayName": {
+          "id": 4,
+          "type": "string"
+        },
+        "MirrorHorizontal": {
+          "id": 5,
+          "type": "bool"
+        },
+        "MirrorVertical": {
+          "id": 6,
+          "type": "bool"
+        },
+        "NativeSize": {
+          "id": 7,
+          "type": "SizeF64"
+        },
+        "GraphicId": {
+          "id": 8,
+          "type": "string"
+        },
+        "GraphicContainer": {
+          "id": 1000,
+          "type": "GraphicContainer"
+        },
+        "LayerGraphic": {
+          "id": 1001,
+          "type": "LayerGraphic"
+        }
+      }
+    },
+    "GraphicContainer": {
+      "fields": {
+        "Children": {
+          "id": 1,
+          "type": "Graphic",
+          "rule": "repeated"
+        },
+        "AttachedGraphic": {
+          "id": 1000,
+          "type": "AttachedGraphic"
+        },
+        "WeldedGraphic": {
+          "id": 1001,
+          "type": "WeldedGraphic"
+        },
+        "SlicedGraphic": {
+          "id": 1002,
+          "type": "SlicedGraphic"
+        },
+        "TextGraphic": {
+          "id": 1003,
+          "type": "TextGraphic"
+        },
+        "GlyphGraphic": {
+          "id": 1004,
+          "type": "GlyphGraphic"
+        },
+        "FlattenedGraphic": {
+          "id": 1005,
+          "type": "FlattenedGraphic"
+        },
+        "GraphicGroup": {
+          "id": 1006,
+          "type": "GraphicGroup"
+        },
+        "UnionGraphic": {
+          "id": 1007,
+          "type": "UnionGraphic"
+        },
+        "DifferenceGraphic": {
+          "id": 1008,
+          "type": "DifferenceGraphic"
+        },
+        "IntersectionGraphic": {
+          "id": 1009,
+          "type": "IntersectionGraphic"
+        },
+        "SymmetricDifferenceGraphic": {
+          "id": 1010,
+          "type": "SymmetricDifferenceGraphic"
+        },
+        "WarpedGraphic": {
+          "id": 1011,
+          "type": "WarpedGraphic"
+        },
+        "StickerizedGraphic": {
+          "id": 1012,
+          "type": "StickerizedGraphic"
+        },
+        "GuideGraphic": {
+          "id": 1013,
+          "type": "GuideGraphic"
+        }
+      }
+    },
+    "GraphicGroup": {
+      "fields": {}
+    },
+    "ImageSourceDetails": {
+      "fields": {
+        "ImageSourceId": {
+          "id": 1,
+          "type": "int32"
+        },
+        "ImageSourceLayerPathIndex": {
+          "id": 2,
+          "type": "uint32",
+          "rule": "repeated"
+        },
+        "ImageSourceGlyphPathId": {
+          "id": 3,
+          "type": "int32"
+        },
+        "ImageSourceName": {
+          "id": 4,
+          "type": "string"
+        },
+        "ImageSourceHeightDefault": {
+          "id": 5,
+          "type": "double"
+        },
+        "ImageSourceSingleSetGroupId": {
+          "id": 6,
+          "type": "int32"
+        },
+        "ImageSourceFontSetGroupId": {
+          "id": 7,
+          "type": "int32"
+        },
+        "ImageSourceOriginalCartridgeId": {
+          "id": 8,
+          "type": "int32"
+        },
+        "ImageSourceType": {
+          "id": 9,
+          "type": "ImageSourceDetails_ImageSourceType"
+        },
+        "LayerOperationsUsedSet": {
+          "id": 10,
+          "type": "uint32",
+          "rule": "repeated"
+        },
+        "ImageSourceUuid": {
+          "id": 11,
+          "type": "string"
+        },
+        "UserUuid": {
+          "id": 12,
+          "type": "string"
+        },
+        "ImageSourceFontId": {
+          "id": 13,
+          "type": "int32"
+        }
+      }
+    },
+    "ImageSourceTypeEnum": {
+      "fields": {}
+    },
+    "IntersectionGraphic": {
+      "fields": {
+        "Cache": {
+          "id": 1,
+          "type": "Cache"
+        }
+      }
+    },
+    "LayerContourDetails": {
+      "fields": {
+        "ContourOpenFlags": {
+          "id": 1,
+          "type": "uint32",
+          "rule": "repeated"
+        },
+        "ContourActiveFlags": {
+          "id": 2,
+          "type": "uint32",
+          "rule": "repeated"
+        },
+        "ContourCount": {
+          "id": 3,
+          "type": "int32"
+        },
+        "ContourOpenCount": {
+          "id": 4,
+          "type": "int32"
+        },
+        "ContourClosedCount": {
+          "id": 5,
+          "type": "int32"
+        }
+      }
+    },
+    "LayerFill": {
+      "fields": {
+        "FillType": {
+          "id": 1,
+          "type": "LayerFill_FillType"
+        },
+        "FillSolidColor": {
+          "id": 2,
+          "type": "string"
+        },
+        "FillSolidColorOriginal": {
+          "id": 3,
+          "type": "string"
+        },
+        "FillBitmap": {
+          "id": 4,
+          "type": "Bitmap"
+        },
+        "FillRule": {
+          "id": 5,
+          "type": "LayerFill_FillRule"
+        }
+      }
+    },
+    "LayerFontGlyphMetrics": {
+      "fields": {
+        "BearingLeft": {
+          "id": 1,
+          "type": "double"
+        },
+        "BearingRight": {
+          "id": 2,
+          "type": "double"
+        },
+        "Width": {
+          "id": 3,
+          "type": "double"
+        },
+        "CapHeight": {
+          "id": 4,
+          "type": "double"
+        }
+      }
+    },
+    "LayerGraphic_LayerPolarity": {
+      "values": {
+        "Neutral": 0,
+        "Negative": -1,
+        "Positive": 1
+      }
+    },
+    "LayerGraphic": {
+      "fields": {
+        "LayerPolarity": {
+          "id": 1,
+          "type": "LayerGraphic_LayerPolarity"
+        },
+        "LayerOutputType": {
+          "id": 2,
+          "type": "LayerGraphic_LayerOutputType"
+        },
+        "OriginalOutputType": {
+          "id": 3,
+          "type": "LayerGraphic_OriginalOutputType"
+        },
+        "LayerImageDetails": {
+          "id": 4,
+          "type": "ImageSourceDetails",
+          "rule": "repeated"
+        },
+        "LayerFill": {
+          "id": 5,
+          "type": "LayerFill"
+        },
+        "LayerStroke": {
+          "id": 6,
+          "type": "LayerStroke"
+        },
+        "LayerContourDetails": {
+          "id": 7,
+          "type": "LayerContourDetails"
+        },
+        "LayerFontGlyphMetrics": {
+          "id": 8,
+          "type": "LayerFontGlyphMetrics"
+        },
+        "LayerName": {
+          "id": 10,
+          "type": "string"
+        },
+        "LayerData": {
+          "id": 11,
+          "type": "bytes"
+        },
+        "LayerNativeSize": {
+          "id": 12,
+          "type": "SizeF64"
+        },
+        "LayerOutputTypeAdjustmentLevel": {
+          "id": 13,
+          "type": "int32"
+        },
+        "MaterialId": {
+          "id": 15,
+          "type": "string"
+        },
+        "MaterialType": {
+          "id": 16,
+          "type": "LayerGraphic_MaterialType"
+        },
+        "GraphicId": {
+          "id": 17,
+          "type": "string"
+        }
+      }
+    },
+    "Cache": {
+      "fields": {
+        "Layers": {
+          "id": 1,
+          "type": "Graphic",
+          "rule": "repeated"
+        }
+      }
+    },
+    "LayerOperationEnum": {
+      "fields": {}
+    },
+    "LayerOutputTypeEnum": {
+      "fields": {}
+    },
+    "LayerPolarityEnum": {
+      "fields": {}
+    },
+    "LayerStroke": {
+      "fields": {
+        "StrokeType": {
+          "id": 1,
+          "type": "LayerStroke_StrokeType"
+        },
+        "StrokeColor": {
+          "id": 2,
+          "type": "string"
+        },
+        "StrokeWidth": {
+          "id": 3,
+          "type": "double"
+        },
+        "StrokeDash": {
+          "id": 4,
+          "type": "uint32",
+          "rule": "repeated"
+        }
+      }
+    },
+    "LockedTypeEnum": {
+      "fields": {}
+    },
+    "Matrix": {
+      "fields": {
+        "A": {
+          "id": 1,
+          "type": "double"
+        },
+        "B": {
+          "id": 2,
+          "type": "double"
+        },
+        "C": {
+          "id": 3,
+          "type": "double"
+        },
+        "D": {
+          "id": 4,
+          "type": "double"
+        },
+        "E": {
+          "id": 5,
+          "type": "double"
+        },
+        "F": {
+          "id": 6,
+          "type": "double"
+        }
+      }
+    },
+    "Point": {
+      "fields": {
+        "X": {
+          "id": 1,
+          "type": "double"
+        },
+        "Y": {
+          "id": 2,
+          "type": "double"
+        }
+      }
+    },
+    "RectF64": {
+      "fields": {
+        "Point": {
+          "id": 1,
+          "type": "Point"
+        },
+        "Size": {
+          "id": 2,
+          "type": "SizeF64"
+        }
+      }
+    },
+    "SizeF64": {
+      "fields": {
+        "Width": {
+          "id": 1,
+          "type": "double"
+        },
+        "Height": {
+          "id": 2,
+          "type": "double"
+        }
+      }
+    },
+    "SlicedGraphic": {
+      "fields": {}
+    },
+    "GuideGraphic": {
+      "fields": {
+        "TemplateId": {
+          "id": 1,
+          "type": "string"
+        },
+        "IsCustom": {
+          "id": 2,
+          "type": "bool"
+        }
+      }
+    },
+    "StickerizedGraphic": {
+      "fields": {
+        "StickerType": {
+          "id": 1,
+          "type": "StickerizedGraphic_StickerType"
+        },
+        "Border": {
+          "id": 2,
+          "type": "Border"
+        },
+        "CutInteriorShape": {
+          "id": 3,
+          "type": "bool"
+        },
+        "CutDieCutEdge": {
+          "id": 4,
+          "type": "bool"
+        },
+        "Cache": {
+          "id": 5,
+          "type": "Cache"
+        }
+      }
+    },
+    "StrokeTypeEnum": {
+      "fields": {}
+    },
+    "StyleTypeEnum": {
+      "fields": {}
+    },
+    "SymmetricDifferenceGraphic": {
+      "fields": {
+        "Cache": {
+          "id": 1,
+          "type": "Cache"
+        }
+      }
+    },
+    "TextGraphic": {
+      "fields": {
+        "FontFamilyName": {
+          "id": 1,
+          "type": "string"
+        },
+        "IsSystemFont": {
+          "id": 2,
+          "type": "bool"
+        },
+        "FontSize": {
+          "id": 3,
+          "type": "double"
+        },
+        "FontStyle": {
+          "id": 4,
+          "type": "string"
+        },
+        "FontType": {
+          "id": 5,
+          "type": "TextGraphic_FontType"
+        },
+        "LetterSpacing": {
+          "id": 6,
+          "type": "double"
+        },
+        "LineSpacing": {
+          "id": 7,
+          "type": "double"
+        },
+        "Alignment": {
+          "id": 8,
+          "type": "TextGraphic_Alignment"
+        },
+        "Style": {
+          "id": 9,
+          "type": "TextGraphic_Style"
+        },
+        "TextIsolatedLayerColors": {
+          "id": 10,
+          "type": "string",
+          "rule": "repeated"
+        },
+        "TextDeletedLayerColors": {
+          "id": 11,
+          "type": "string",
+          "rule": "repeated"
+        },
+        "Value": {
+          "id": 12,
+          "type": "string"
+        },
+        "Height": {
+          "id": 13,
+          "type": "int32"
+        },
+        "Curve": {
+          "id": 14,
+          "type": "Circle"
+        },
+        "BaselineHeight": {
+          "id": 15,
+          "type": "double"
+        },
+        "TextRegion": {
+          "id": 16,
+          "type": "RectF64"
+        },
+        "FontId": {
+          "id": 17,
+          "type": "int32"
+        },
+        "VerticalAlignment": {
+          "id": 18,
+          "type": "TextGraphic_VerticalAlignment"
+        },
+        "TextMode": {
+          "id": 19,
+          "type": "TextGraphic_TextMode"
+        },
+        "IsPlaceholderText": {
+          "id": 20,
+          "type": "bool"
+        },
+        "GraphicId": {
+          "id": 21,
+          "type": "string"
+        },
+        "TextRenderer": {
+          "id": 22,
+          "type": "TextGraphic_TextRenderer"
+        }
+      }
+    },
+    "TextModeTypeEnum": {
+      "fields": {}
+    },
+    "TextRendererEnum": {
+      "fields": {}
+    },
+    "UnionGraphic": {
+      "fields": {
+        "Cache": {
+          "id": 1,
+          "type": "Cache"
+        }
+      }
+    },
+    "VerticalAlignmentTypeEnum": {
+      "fields": {}
+    },
+    "WarpedGraphic": {
+      "fields": {
+        "WarpId": {
+          "id": 1,
+          "type": "string"
+        },
+        "TValue": {
+          "id": 2,
+          "type": "double"
+        },
+        "Cache": {
+          "id": 3,
+          "type": "Cache"
+        }
+      }
+    },
+    "WeldedGraphic": {
+      "fields": {}
+    },
+    "MaterialTypeEnum": {
+      "fields": {}
+    },
+    "CanvasBody": {
+      "fields": {
+        "CanvasType": {
+          "id": 1,
+          "type": "CanvasBody_CanvasType"
+        },
+        "CanvasSize": {
+          "id": 2,
+          "type": "SizeF64"
+        },
+        "CanvasRootGraphic": {
+          "id": 3,
+          "type": "Graphic"
+        },
+        "CanvasName": {
+          "id": 4,
+          "type": "string"
+        },
+        "SourceCanvasUuid": {
+          "id": 5,
+          "type": "string"
+        },
+        "IsCricutProjectCanvas": {
+          "id": 6,
+          "type": "bool"
+        },
+        "ParentCanvasUuid": {
+          "id": 7,
+          "type": "string"
+        },
+        "ProjectTypes": {
+          "id": 8,
+          "type": "string",
+          "rule": "repeated"
+        },
+        "Artboards": {
+          "id": 9,
+          "type": "Artboard",
+          "rule": "repeated"
+        },
+        "IsTemplate": {
+          "id": 10,
+          "type": "bool"
+        },
+        "IsAutoSaveEnabled": {
+          "id": 11,
+          "type": "google_protobuf_BoolValue"
+        }
+      }
+    },
+    "Artboard": {
+      "fields": {
+        "Id": {
+          "id": 1,
+          "type": "string"
+        },
+        "Path": {
+          "id": 2,
+          "type": "string"
+        },
+        "ProjectTypes": {
+          "id": 3,
+          "type": "string",
+          "rule": "repeated"
+        },
+        "TemplateCanvasUuid": {
+          "id": 4,
+          "type": "string"
+        },
+        "ParentArtboardId": {
+          "id": 5,
+          "type": "string"
+        },
+        "Intent": {
+          "id": 6,
+          "type": "Intent"
+        },
+        "Background": {
+          "id": 7,
+          "type": "Graphic"
+        }
+      }
+    },
+    "CanvasTypeEnum": {
+      "fields": {}
+    },
+    "Intent": {
+      "fields": {
+        "FilterIds": {
+          "id": 1,
+          "type": "string",
+          "rule": "repeated"
+        },
+        "CategoryIds": {
+          "id": 2,
+          "type": "string",
+          "rule": "repeated"
+        },
+        "TagIds": {
+          "id": 3,
+          "type": "string",
+          "rule": "repeated"
+        }
+      }
+    },
+    "Workspace": {
+      "fields": {
+        "Id": {
+          "id": 1,
+          "type": "string"
+        },
+        "Children": {
+          "id": 2,
+          "type": "PhysicalObject",
+          "rule": "repeated"
+        },
+        "Spec": {
+          "id": 3,
+          "type": "WorkspaceSpec"
+        }
+      }
+    },
+    "PhysicalObject": {
+      "fields": {
+        "Piece": {
+          "id": 1,
+          "type": "Piece"
+        },
+        "Substrate": {
+          "id": 2,
+          "type": "Substrate"
+        },
+        "Assembly": {
+          "id": 3,
+          "type": "Assembly"
+        }
+      }
+    },
+    "Piece": {
+      "fields": {
+        "Id": {
+          "id": 1,
+          "type": "string"
+        },
+        "Material": {
+          "id": 2,
+          "type": "MaterialProfile"
+        },
+        "Boundary": {
+          "id": 3,
+          "type": "Boundary"
+        },
+        "Front": {
+          "id": 4,
+          "type": "Surface"
+        },
+        "Back": {
+          "id": 5,
+          "type": "Surface"
+        },
+        "Folds": {
+          "id": 6,
+          "type": "Fold",
+          "rule": "repeated"
+        },
+        "ContainmentMode": {
+          "id": 7,
+          "type": "Piece_ContainmentMode"
+        },
+        "TemplateLocks": {
+          "id": 8,
+          "type": "int32"
+        },
+        "UserLocks": {
+          "id": 9,
+          "type": "int32"
+        }
+      }
+    },
+    "PieceLockBits": {
+      "fields": {}
+    },
+    "Substrate": {
+      "fields": {
+        "Id": {
+          "id": 1,
+          "type": "string"
+        },
+        "SubstrateType": {
+          "id": 2,
+          "type": "Substrate_SubstrateType"
+        },
+        "Size": {
+          "id": 3,
+          "type": "SizeF64"
+        },
+        "Front": {
+          "id": 4,
+          "type": "Surface"
+        },
+        "Back": {
+          "id": 5,
+          "type": "Surface"
+        },
+        "TemplateLocks": {
+          "id": 6,
+          "type": "int32"
+        },
+        "UserLocks": {
+          "id": 7,
+          "type": "int32"
+        }
+      }
+    },
+    "SubstrateLockBits": {
+      "fields": {}
+    },
+    "Assembly": {
+      "fields": {
+        "Id": {
+          "id": 1,
+          "type": "string"
+        },
+        "Name": {
+          "id": 2,
+          "type": "string"
+        },
+        "Children": {
+          "id": 3,
+          "type": "PhysicalObject",
+          "rule": "repeated"
+        },
+        "Attachments": {
+          "id": 4,
+          "type": "Attachment",
+          "rule": "repeated"
+        },
+        "Transform": {
+          "id": 5,
+          "type": "AssemblyTransform"
+        }
+      }
+    },
+    "AssemblyTransform": {
+      "fields": {
+        "Affine": {
+          "id": 1,
+          "type": "Matrix"
+        },
+        "Warp": {
+          "id": 2,
+          "type": "Warp"
+        }
+      }
+    },
+    "Warp": {
+      "fields": {
+        "Id": {
+          "id": 1,
+          "type": "string"
+        }
+      }
+    },
+    "Surface": {
+      "fields": {
+        "Id": {
+          "id": 1,
+          "type": "string"
+        },
+        "Label": {
+          "id": 2,
+          "type": "Surface_Label"
+        },
+        "CanvasRootGraphic": {
+          "id": 3,
+          "type": "Graphic"
+        },
+        "Regions": {
+          "id": 4,
+          "type": "Region",
+          "rule": "repeated"
+        }
+      }
+    },
+    "Boundary": {
+      "fields": {
+        "Id": {
+          "id": 1,
+          "type": "string"
+        },
+        "CanvasRootGraphic": {
+          "id": 2,
+          "type": "Graphic"
+        }
+      }
+    },
+    "Region": {
+      "fields": {
+        "Id": {
+          "id": 1,
+          "type": "string"
+        },
+        "Name": {
+          "id": 2,
+          "type": "string"
+        },
+        "Zones": {
+          "id": 3,
+          "type": "Zone",
+          "rule": "repeated"
+        }
+      }
+    },
+    "Zone": {
+      "fields": {
+        "Id": {
+          "id": 1,
+          "type": "string"
+        },
+        "ContourSvgPath": {
+          "id": 2,
+          "type": "bytes"
+        },
+        "Role": {
+          "id": 3,
+          "type": "Zone_Role"
+        }
+      }
+    },
+    "SurfaceLabelEnum": {
+      "fields": {}
+    },
+    "ZoneRoleEnum": {
+      "fields": {}
+    },
+    "Fold": {
+      "fields": {
+        "Id": {
+          "id": 1,
+          "type": "string"
+        },
+        "Line": {
+          "id": 2,
+          "type": "FoldLine"
+        },
+        "Direction": {
+          "id": 3,
+          "type": "Fold_Direction"
+        },
+        "FoldAngleRadians": {
+          "id": 4,
+          "type": "double"
+        },
+        "PreFolded": {
+          "id": 5,
+          "type": "bool"
+        }
+      }
+    },
+    "FoldLine": {
+      "fields": {
+        "Center": {
+          "id": 1,
+          "type": "Point"
+        },
+        "AngleRadians": {
+          "id": 2,
+          "type": "double"
+        }
+      }
+    },
+    "FoldDirectionEnum": {
+      "fields": {}
+    },
+    "Attachment": {
+      "fields": {
+        "Id": {
+          "id": 1,
+          "type": "string"
+        },
+        "SourceObjectId": {
+          "id": 2,
+          "type": "string"
+        },
+        "TargetObjectId": {
+          "id": 3,
+          "type": "string"
+        },
+        "TargetSurface": {
+          "id": 4,
+          "type": "Attachment_TargetSurface"
+        },
+        "Placement": {
+          "id": 5,
+          "type": "AttachmentPlacement"
+        },
+        "Method": {
+          "id": 6,
+          "type": "AttachmentMethod"
+        },
+        "Containment": {
+          "id": 7,
+          "type": "ContainmentTarget"
+        }
+      }
+    },
+    "AttachmentPlacement": {
+      "fields": {
+        "Position": {
+          "id": 1,
+          "type": "Point"
+        },
+        "RotationRadians": {
+          "id": 2,
+          "type": "double"
+        },
+        "PanelId": {
+          "id": 3,
+          "type": "string"
+        }
+      }
+    },
+    "AttachmentAdhesive": {
+      "fields": {}
+    },
+    "AttachmentHeatTransfer": {
+      "fields": {}
+    },
+    "AttachmentInfusibleInk": {
+      "fields": {}
+    },
+    "AttachmentInsert": {
+      "fields": {}
+    },
+    "AttachmentSewn": {
+      "fields": {}
+    },
+    "AttachmentSlotted": {
+      "fields": {
+        "TargetSlotGraphicId": {
+          "id": 1,
+          "type": "string"
+        }
+      }
+    },
+    "AttachmentMethod": {
+      "fields": {
+        "Adhesive": {
+          "id": 1,
+          "type": "AttachmentAdhesive"
+        },
+        "HeatTransfer": {
+          "id": 2,
+          "type": "AttachmentHeatTransfer"
+        },
+        "InfusibleInk": {
+          "id": 3,
+          "type": "AttachmentInfusibleInk"
+        },
+        "Insert": {
+          "id": 4,
+          "type": "AttachmentInsert"
+        },
+        "Sewn": {
+          "id": 5,
+          "type": "AttachmentSewn"
+        },
+        "Slotted": {
+          "id": 6,
+          "type": "AttachmentSlotted"
+        }
+      }
+    },
+    "ContainmentTargetBoundary": {
+      "fields": {}
+    },
+    "ContainmentTarget": {
+      "fields": {
+        "RegionId": {
+          "id": 1,
+          "type": "string"
+        },
+        "TargetBoundary": {
+          "id": 2,
+          "type": "ContainmentTargetBoundary"
+        }
+      }
+    },
+    "MaterialProfile": {
+      "fields": {
+        "MaterialClass": {
+          "id": 1,
+          "type": "MaterialClass"
+        },
+        "Size": {
+          "id": 2,
+          "type": "SizeF64"
+        },
+        "MaterialId": {
+          "id": 3,
+          "type": "string"
+        }
+      }
+    },
+    "MaterialClass": {
+      "fields": {
+        "Name": {
+          "id": 1,
+          "type": "string"
+        },
+        "Capabilities": {
+          "id": 2,
+          "type": "uint32"
+        },
+        "Appearance": {
+          "id": 3,
+          "type": "MaterialAppearance"
+        },
+        "Behavior": {
+          "id": 4,
+          "type": "MaterialBehavior"
+        }
+      }
+    },
+    "MaterialCapabilityBits": {
+      "fields": {}
+    },
+    "MaterialAppearance": {
+      "fields": {
+        "Color": {
+          "id": 1,
+          "type": "Color"
+        },
+        "Texture": {
+          "id": 2,
+          "type": "MaterialAppearance_Texture"
+        }
+      }
+    },
+    "Color": {
+      "fields": {
+        "Alpha": {
+          "id": 1,
+          "type": "uint32"
+        },
+        "Red": {
+          "id": 2,
+          "type": "uint32"
+        },
+        "Green": {
+          "id": 3,
+          "type": "uint32"
+        },
+        "Blue": {
+          "id": 4,
+          "type": "uint32"
+        }
+      }
+    },
+    "MaterialTextureEnum": {
+      "fields": {}
+    },
+    "MaterialBehavior": {
+      "fields": {
+        "DefaultPieceLocks": {
+          "id": 1,
+          "type": "int32"
+        },
+        "RendersKnockouts": {
+          "id": 2,
+          "type": "bool"
+        },
+        "SupportsPressPreview": {
+          "id": 3,
+          "type": "bool"
+        },
+        "SupportsBroadcast": {
+          "id": 4,
+          "type": "bool"
+        },
+        "ForcePrintFill": {
+          "id": 5,
+          "type": "bool"
+        },
+        "Role": {
+          "id": 6,
+          "type": "MaterialBehavior_Role"
+        }
+      }
+    },
+    "MaterialRoleEnum": {
+      "fields": {}
+    },
+    "ContainmentModeEnum": {
+      "fields": {}
+    },
+    "SubstrateTypeEnum": {
+      "fields": {}
+    },
+    "WorkspaceSpec": {
+      "fields": {
+        "Id": {
+          "id": 1,
+          "type": "string"
+        },
+        "DisplayName": {
+          "id": 2,
+          "type": "string"
+        },
+        "Substrate": {
+          "id": 3,
+          "type": "SubstrateTypeEnumOptional"
+        },
+        "SupportsSurfaceToggle": {
+          "id": 4,
+          "type": "bool"
+        },
+        "EmptySpaceDrop": {
+          "id": 5,
+          "type": "EmptySpaceDropBehavior"
+        },
+        "BroadcastMode": {
+          "id": 6,
+          "type": "WorkspaceSpec_BroadcastMode"
+        },
+        "AvailableTemplates": {
+          "id": 7,
+          "type": "FlowTemplate",
+          "rule": "repeated"
+        },
+        "FixedCanvasSize": {
+          "id": 8,
+          "type": "SizeF64"
+        },
+        "FocusDimOpacity": {
+          "id": 9,
+          "type": "double"
+        }
+      }
+    },
+    "SubstrateTypeEnumOptional": {
+      "fields": {
+        "Value": {
+          "id": 1,
+          "type": "SubstrateTypeEnumOptional_Value"
+        }
+      }
+    },
+    "EmptySpaceReject": {
+      "fields": {}
+    },
+    "EmptySpaceDefaultRouting": {
+      "fields": {}
+    },
+    "EmptySpaceCreateLayerPiecesOnSubstrate": {
+      "fields": {
+        "SubstrateType": {
+          "id": 1,
+          "type": "EmptySpaceCreateLayerPiecesOnSubstrate_SubstrateType"
+        },
+        "Material": {
+          "id": 2,
+          "type": "MaterialClass"
+        },
+        "WrapMultiLayerInAssembly": {
+          "id": 3,
+          "type": "bool"
+        },
+        "AttachmentMethod": {
+          "id": 4,
+          "type": "AttachmentMethod"
+        }
+      }
+    },
+    "EmptySpaceCreateAssemblyOnCanvas": {
+      "fields": {
+        "Material": {
+          "id": 1,
+          "type": "MaterialClass"
+        },
+        "AttachmentMethod": {
+          "id": 2,
+          "type": "AttachmentMethod"
+        }
+      }
+    },
+    "EmptySpaceDropBehavior": {
+      "fields": {
+        "Reject": {
+          "id": 1,
+          "type": "EmptySpaceReject"
+        },
+        "DefaultRouting": {
+          "id": 2,
+          "type": "EmptySpaceDefaultRouting"
+        },
+        "CreateLayerPiecesOnSubstrate": {
+          "id": 3,
+          "type": "EmptySpaceCreateLayerPiecesOnSubstrate"
+        },
+        "CreateAssemblyOnCanvas": {
+          "id": 4,
+          "type": "EmptySpaceCreateAssemblyOnCanvas"
+        }
+      }
+    },
+    "BroadcastModeEnum": {
+      "fields": {}
+    },
+    "FlowTemplate": {
+      "fields": {
+        "Id": {
+          "id": 1,
+          "type": "string"
+        },
+        "DisplayName": {
+          "id": 2,
+          "type": "string"
+        },
+        "Subtitle": {
+          "id": 3,
+          "type": "string"
+        }
+      }
+    },
+    "Root": {
+      "fields": {
+        "Canvas": {
+          "id": 1,
+          "type": "CanvasBody"
+        },
+        "Workspace": {
+          "id": 2,
+          "type": "Workspace"
+        },
+        "SchemaVersion": {
+          "id": 3,
+          "type": "string"
+        }
+      }
+    },
+    "ImageBody": {
+      "fields": {
+        "ImageRootGraphic": {
+          "id": 1,
+          "type": "Graphic"
+        }
+      }
+    },
+    "FontBody": {
+      "fields": {
+        "FontCharacterImages": {
+          "id": 1,
+          "type": "FontCharacterImage",
+          "rule": "repeated"
+        }
+      }
+    },
+    "FontCharacterImage": {
+      "fields": {
+        "ImageId": {
+          "id": 1,
+          "type": "int32"
+        },
+        "ImageRootGraphic": {
+          "id": 2,
+          "type": "Graphic"
+        }
+      }
+    },
+    "ImageUploadBody": {
+      "fields": {
+        "ImageBody": {
+          "id": 1,
+          "type": "ImageBody"
+        },
+        "ImageMetadata": {
+          "id": 2,
+          "type": "ImageMetadata"
+        },
+        "RasterImage": {
+          "id": 3,
+          "type": "bytes"
+        },
+        "UploadType": {
+          "id": 4,
+          "type": "ImageUploadBody_UploadType"
+        }
+      }
+    },
+    "ImageMetadata": {
+      "fields": {
+        "ImageId": {
+          "id": 1,
+          "type": "int32"
+        },
+        "ImageUuid": {
+          "id": 2,
+          "type": "string"
+        },
+        "ImageSetId": {
+          "id": 3,
+          "type": "int32"
+        },
+        "SingleImageSetGroupId": {
+          "id": 4,
+          "type": "int32"
+        }
+      }
+    },
+    "UploadTypeEnum": {
+      "fields": {}
+    },
+    "ImageConvertBody": {
+      "fields": {
+        "ImageBody": {
+          "id": 1,
+          "type": "ImageBody"
+        },
+        "UnsupportedList": {
+          "id": 2,
+          "type": "string",
+          "rule": "repeated"
+        }
+      }
+    },
+    "LayerDataBody": {
+      "fields": {
+        "LayersData": {
+          "id": 1,
+          "type": "LayerDataItem",
+          "rule": "repeated"
+        }
+      }
+    },
+    "LayerDataItem": {
+      "fields": {
+        "LayerUuid": {
+          "id": 1,
+          "type": "string"
+        },
+        "LayerData": {
+          "id": 2,
+          "type": "bytes"
+        }
+      }
+    },
+    "CanvasChangedBody": {
+      "fields": {
+        "CanvasBody": {
+          "id": 1,
+          "type": "CanvasBody"
+        },
+        "UpdateReasons": {
+          "id": 2,
+          "type": "UpdateReasons"
+        }
+      }
+    },
+    "UpdateReasons": {
+      "fields": {
+        "ReasonFilters": {
+          "id": 1,
+          "type": "UpdateReasonFilter",
+          "rule": "repeated"
+        },
+        "AdditionalNotes": {
+          "id": 2,
+          "type": "string"
+        }
+      }
+    },
+    "UpdateReasonFilter": {
+      "fields": {
+        "FilterId": {
+          "id": 1,
+          "type": "string"
+        },
+        "FilterName": {
+          "id": 2,
+          "type": "string"
+        }
+      }
+    },
+    "google_protobuf_DoubleValue": {
+      "fields": {
+        "value": {
+          "id": 1,
+          "type": "double"
+        }
+      }
+    },
+    "google_protobuf_FloatValue": {
+      "fields": {
+        "value": {
+          "id": 1,
+          "type": "float"
+        }
+      }
+    },
+    "google_protobuf_Int64Value": {
+      "fields": {
+        "value": {
+          "id": 1,
+          "type": "int64"
+        }
+      }
+    },
+    "google_protobuf_UInt64Value": {
+      "fields": {
+        "value": {
+          "id": 1,
+          "type": "uint64"
+        }
+      }
+    },
+    "google_protobuf_Int32Value": {
+      "fields": {
+        "value": {
+          "id": 1,
+          "type": "int32"
+        }
+      }
+    },
+    "google_protobuf_UInt32Value": {
+      "fields": {
+        "value": {
+          "id": 1,
+          "type": "uint32"
+        }
+      }
+    },
+    "google_protobuf_BoolValue": {
+      "fields": {
+        "value": {
+          "id": 1,
+          "type": "bool"
+        }
+      }
+    },
+    "google_protobuf_StringValue": {
+      "fields": {
+        "value": {
+          "id": 1,
+          "type": "string"
+        }
+      }
+    },
+    "google_protobuf_BytesValue": {
+      "fields": {
+        "value": {
+          "id": 1,
+          "type": "bytes"
+        }
+      }
+    },
+    "Bitmap_FillBitmapType": {
+      "values": {
+        "None": 0,
+        "CricutBitmap": 1,
+        "UserBitmap": 2,
+        "CricutPattern": 3,
+        "UserPattern": 4,
+        "ConvertedCricutPattern": 5,
+        "ConvertedUserPattern": 6,
+        "ConvertedSlicedBitmap": 7,
+        "ConvertedSlicedPattern": 8,
+        "UserGenerated": 9,
+        "Asset": 10
+      }
+    },
+    "Graphic_LockedType": {
+      "values": {
+        "None": 0,
+        "Cricut": 1,
+        "User": 2
+      }
+    },
+    "ImageSourceDetails_ImageSourceType": {
+      "values": {
+        "Cricut": 0,
+        "UserRaster": 1,
+        "UserVector": 2,
+        "Mixed": 3,
+        "Template": 4,
+        "UserGenerated": 5
+      }
+    },
+    "LayerFill_FillType": {
+      "values": {
+        "None": 0,
+        "Solid": 1,
+        "Bitmap": 2,
+        "Mixed": 3
+      }
+    },
+    "LayerFill_FillRule": {
+      "values": {
+        "Unspecified": 0,
+        "NonZero": 1,
+        "EvenOdd": 2
+      }
+    },
+    "LayerGraphic_LayerOutputType": {
+      "values": {
+        "Cut": 0,
+        "Score": 1,
+        "Draw": 2,
+        "PrintCut": 3,
+        "WavyWheelTool": 15,
+        "Engrave": 16,
+        "DebossFine": 17,
+        "PerforationStitch": 18,
+        "PerforationBasic": 19,
+        "DebossBroad": 20,
+        "MidasFine": 21,
+        "MidasRegular": 22,
+        "MidasBold": 23,
+        "Guide": 24,
+        "Blank": 25,
+        "Package": 26,
+        "EngraveFill": 27,
+        "EngraveOutline": 28,
+        "EngravePhoto": 29,
+        "GuideFill": 30,
+        "GuideOutline": 31,
+        "CutKiss": 32,
+        "CutDie": 33,
+        "Print": 34,
+        "Unknown": 99
+      }
+    },
+    "LayerGraphic_OriginalOutputType": {
+      "values": {
+        "Cut": 0,
+        "Score": 1,
+        "Draw": 2,
+        "PrintCut": 3,
+        "WavyWheelTool": 15,
+        "Engrave": 16,
+        "DebossFine": 17,
+        "PerforationStitch": 18,
+        "PerforationBasic": 19,
+        "DebossBroad": 20,
+        "MidasFine": 21,
+        "MidasRegular": 22,
+        "MidasBold": 23,
+        "Guide": 24,
+        "Blank": 25,
+        "Package": 26,
+        "EngraveFill": 27,
+        "EngraveOutline": 28,
+        "EngravePhoto": 29,
+        "GuideFill": 30,
+        "GuideOutline": 31,
+        "CutKiss": 32,
+        "CutDie": 33,
+        "Print": 34,
+        "Unknown": 99
+      }
+    },
+    "LayerGraphic_MaterialType": {
+      "values": {
+        "None": 0,
+        "IncrediblesStandard": 1,
+        "IncrediblesCustom": 2
+      }
+    },
+    "LayerStroke_StrokeType": {
+      "values": {
+        "None": 0,
+        "Center": 1
+      }
+    },
+    "StickerizedGraphic_StickerType": {
+      "values": {
+        "Unknown": 0,
+        "Die": 1,
+        "Kiss": 2
+      }
+    },
+    "TextGraphic_FontType": {
+      "values": {
+        "SystemOs": 0,
+        "CricutApi": 1,
+        "SystemOtf": 2,
+        "CricutOtf": 3
+      }
+    },
+    "TextGraphic_Alignment": {
+      "values": {
+        "Left": 0,
+        "Center": 1,
+        "Right": 2,
+        "Justify": 3
+      }
+    },
+    "TextGraphic_Style": {
+      "values": {
+        "Normal": 0,
+        "Bold": 1,
+        "Italic": 2,
+        "BoldItalic": 3,
+        "SingleStroke": 4,
+        "BoldSingleStroke": 5,
+        "ItalicSingleStroke": 6,
+        "BoldItalicSingleStroke": 7
+      }
+    },
+    "TextGraphic_VerticalAlignment": {
+      "values": {
+        "Top": 0,
+        "Center": 1,
+        "Bottom": 2
+      }
+    },
+    "TextGraphic_TextMode": {
+      "values": {
+        "NoWrap": 0,
+        "Wrap": 1,
+        "AutoScale": 2
+      }
+    },
+    "TextGraphic_TextRenderer": {
+      "values": {
+        "Unknown": 0,
+        "Legacy": 1,
+        "CriTextV1": 2
+      }
+    },
+    "CanvasBody_CanvasType": {
+      "values": {
+        "OpenCanvas": 0,
+        "GuidedFlow": 1
+      }
+    },
+    "Piece_ContainmentMode": {
+      "values": {
+        "Clipped": 0,
+        "Overflow": 1,
+        "Contained": 2
+      }
+    },
+    "Substrate_SubstrateType": {
+      "values": {
+        "Mug": 0,
+        "TShirt": 1,
+        "ToteBag": 2,
+        "Hat": 3,
+        "Shoe": 4,
+        "WoodSign": 5,
+        "Coaster": 6,
+        "Pillowcase": 7
+      }
+    },
+    "Surface_Label": {
+      "values": {
+        "Front": 0,
+        "Back": 1
+      }
+    },
+    "Zone_Role": {
+      "values": {
+        "Trim": 0,
+        "Danger": 1,
+        "Safe": 2
+      }
+    },
+    "Fold_Direction": {
+      "values": {
+        "Valley": 0,
+        "Mountain": 1
+      }
+    },
+    "Attachment_TargetSurface": {
+      "values": {
+        "Front": 0,
+        "Back": 1
+      }
+    },
+    "MaterialAppearance_Texture": {
+      "values": {
+        "Solid": 0,
+        "Matte": 1,
+        "Glossy": 2,
+        "Woven": 3,
+        "Metallic": 4,
+        "Translucent": 5
+      }
+    },
+    "MaterialBehavior_Role": {
+      "values": {
+        "Generic": 0,
+        "IronOn": 1,
+        "PrintableSticker": 2,
+        "SlottedInsert": 3,
+        "Substrate": 4
+      }
+    },
+    "WorkspaceSpec_BroadcastMode": {
+      "values": {
+        "None": 0,
+        "LinkedSiblings": 1
+      }
+    },
+    "SubstrateTypeEnumOptional_Value": {
+      "values": {
+        "Mug": 0,
+        "TShirt": 1,
+        "ToteBag": 2,
+        "Hat": 3,
+        "Shoe": 4,
+        "WoodSign": 5,
+        "Coaster": 6,
+        "Pillowcase": 7
+      }
+    },
+    "EmptySpaceCreateLayerPiecesOnSubstrate_SubstrateType": {
+      "values": {
+        "Mug": 0,
+        "TShirt": 1,
+        "ToteBag": 2,
+        "Hat": 3,
+        "Shoe": 4,
+        "WoodSign": 5,
+        "Coaster": 6,
+        "Pillowcase": 7
+      }
+    },
+    "ImageUploadBody_UploadType": {
+      "values": {
+        "Unknown": 0,
+        "Cut": 1,
+        "Ptc": 2,
+        "GeneratedCut": 3,
+        "GeneratedPtc": 4
+      }
+    }
+  }
+}

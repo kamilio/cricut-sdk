@@ -1,0 +1,10 @@
+dist/
+node_modules/
+*.tgz
+.env
+.env.*
+*.pem
+*.key
+*.log
+.DS_Store
+.cricut-design-space/

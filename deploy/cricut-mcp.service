@@ -17,7 +17,7 @@ ExecStart=/usr/bin/node /opt/cricut-mcp/dist/serve.js
 Restart=on-failure
 RestartSec=5
 KillSignal=SIGTERM
-TimeoutStopSec=180
+TimeoutStopSec=infinity
 UMask=0077
 
 [Install]

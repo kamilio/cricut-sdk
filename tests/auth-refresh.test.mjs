@@ -9,7 +9,7 @@ test('refresh exchanges only with Cricut and retains the rotated session', async
   const refreshed = await refreshAuth(session, async (url, init) => {
     assert.equal(url, 'https://auth.cricut.com/oauth/token');
     assert.equal(init.redirect, 'error');
-    assert.ok(init.signal instanceof AbortSignal);
+    assert.equal(init.signal, undefined);
     assert.deepEqual(JSON.parse(init.body), { grant_type: 'refresh_token', client_id: 'public-client', refresh_token: 'refresh-secret' });
     return Response.json({ access_token: token(), refresh_token: 'rotated-secret' });
   });

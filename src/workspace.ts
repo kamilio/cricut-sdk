@@ -4,18 +4,17 @@ import { randomUUID } from "node:crypto";
 import { baseAgentCommands } from "@poe-platform/safe-bash/registry";
 import { archiveCommands } from "@poe-platform/safe-bash/commands/archive";
 import { imagemagickPlugin } from "@poe-platform/safe-bash/commands/imagemagick";
+import { ffmpegCommands } from "@poe-platform/safe-bash/commands/ffmpeg";
+import { rsvgConvertCommands } from "@poe-platform/safe-bash/commands/rsvg-convert";
+import { svgoCommands } from "@poe-platform/safe-bash/commands/svgo";
 import { BytePath, createMemoryFuseFileSystem, createMountFuseFileSystem, createReadOnlyMemoryFuseFileSystem, iterateFuseDirectory, readFuseFile, renameFusePath, removeFusePath, writeFuseFile } from "@poe-platform/safe-fs/core";
 import { toolcraftCommands } from "toolcraft/safe-bash";
 import { createRoot } from "./root.js";
 import type { CricutCloudClient } from "./client.js";
 
-export const MAX_FILE_BYTES = 20 * 1024 * 1024;
-export const MAX_ARCHIVE_BYTES = 160 * 1024 * 1024;
-const archiveLimits = { maxArchiveBytes: MAX_ARCHIVE_BYTES, maxEntryBytes: MAX_FILE_BYTES, maxTotalBytes: 130 * 1024 * 1024, maxMembers: 10_000 };
-
 /** One owner's memory workspace. Credentials never enter the filesystem or shell environment. */
 export class Workspace {
-  readonly #fs = createMemoryFuseFileSystem({ maxFileBytes: MAX_FILE_BYTES, maxRetainedBytes: 128 * 1024 * 1024, maxMetadataUnits: 10_000 });
+  readonly #fs = createMemoryFuseFileSystem();
   readonly #shell;
   readonly #session;
   #tail: Promise<void> = Promise.resolve();
@@ -24,17 +23,16 @@ export class Workspace {
   constructor(client: CricutCloudClient) {
     const commands = createRoot(client);
     this.#shell = new Shell({
-      fs: this.#fs, cwd: "/", env: {}, backgroundJobs: false,
-      limits: { maxMemoryBytes: 256 * 1024 * 1024, maxInputBytes: MAX_FILE_BYTES,
-        maxOutputBytes: 256 * 1024, maxCommands: 200, maxLoopIterations: 1000,
-        maxWallClockMs: 60_000, maxSourceBytes: 32 * 1024, maxBackgroundJobs: 0,
-        maxPipelineStages: 16, maxSyntaxDepth: 64, maxExpansionBytes: 1024 * 1024 }
-    }).use(baseAgentCommands({ structured: { limits: { memoryBytes: 32 * 1024 * 1024, maxInputBytes: MAX_FILE_BYTES, timeoutMs: 30_000 } } })).use(toolcraftCommands({ ...commands, children: commands.children
+      fs: this.#fs, cwd: "/", env: {}
+    }).use(baseAgentCommands()).use(toolcraftCommands({ ...commands, children: commands.children
       .filter(child => child.name !== "auth" && child.name !== "paths")
       .map(child => child.kind === "group" ? { ...child, children: child.children.filter(command =>
         !(child.name === "stickers" && ["preview", "nest"].includes(command.name)) &&
         !(child.name === "native" && command.name === "status")) } : child) }))
-      .use(imagemagickPlugin({ replace: true, limits: { memoryBytes: 64 * 1024 * 1024, maxFileBytes: MAX_FILE_BYTES, maxInputBytes: MAX_FILE_BYTES, timeoutMs: 45_000 } }));
+      .use(imagemagickPlugin({ replace: true }))
+      .use(ffmpegCommands())
+      .use(rsvgConvertCommands())
+      .use(svgoCommands());
     this.#session = this.#shell.createSession();
   }
 
@@ -55,7 +53,7 @@ export class Workspace {
     return this.#run(async () => {
       const state = createReadOnlyMemoryFuseFileSystem({ "/session.json": new TextEncoder().encode(JSON.stringify({ version: 1, state: this.#session.state })) });
       const view = createMountFuseFileSystem([{ path: "/", core: state, readOnly: true }, { path: "/files", core: this.#fs, readOnly: true }]);
-      const shell = new Shell({ fs: view, cwd: "/", env: {}, limits: { maxMemoryBytes: 256 * 1024 * 1024, maxInputBytes: MAX_ARCHIVE_BYTES, maxOutputBytes: MAX_ARCHIVE_BYTES, maxWallClockMs: 60_000 } }).use(archiveCommands({ limits: archiveLimits }));
+      const shell = new Shell({ fs: view, cwd: "/", env: {} }).use(archiveCommands());
       try {
         const result = await shell.exec("zip -qry - files session.json", { captureOutput: false, stdout });
         if (result.exitCode !== 0) throw new Error("Workspace archive failed");
@@ -68,7 +66,7 @@ export class Workspace {
       for await (const _entry of iterateFuseDirectory(this.#fs, "/")) throw new Error("Restore requires an empty workspace");
       const source = createReadOnlyMemoryFuseFileSystem({ "/checkpoint.zip": archive });
       const view = createMountFuseFileSystem([{ path: "/", core: this.#fs, readOnly: false }, { path: "/input", core: source, readOnly: true }]);
-      const shell = new Shell({ fs: view, cwd: "/", env: {}, limits: { maxMemoryBytes: 256 * 1024 * 1024, maxInputBytes: MAX_ARCHIVE_BYTES, maxOutputBytes: MAX_ARCHIVE_BYTES, maxWallClockMs: 60_000 } }).use(archiveCommands({ limits: archiveLimits }));
+      const shell = new Shell({ fs: view, cwd: "/", env: {} }).use(archiveCommands());
       try {
         const result = await shell.exec("unzip -q /input/checkpoint.zip");
         if (result.exitCode !== 0) throw new Error(`Workspace restore failed: ${result.stderr}`);

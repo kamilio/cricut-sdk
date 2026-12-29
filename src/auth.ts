@@ -116,7 +116,6 @@ export async function refreshAuth(session: CricutAuth, fetcher: typeof fetch = f
   try {
     const response = await fetcher("https://auth.cricut.com/oauth/token", {
       method: "POST", headers: { "Content-Type": "application/json" }, redirect: "error",
-      signal: AbortSignal.timeout(30_000),
       body: JSON.stringify({ grant_type: "refresh_token", client_id: session.clientId, refresh_token: session.refreshToken }),
     });
     if (!response.ok) { await response.body?.cancel(); throw new Error(); }

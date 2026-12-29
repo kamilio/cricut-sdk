@@ -1,7 +1,7 @@
 import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from "node:crypto";
 import { open, rename, rm } from "node:fs/promises";
 import { dirname } from "node:path";
-import { MAX_ARCHIVE_BYTES, type Workspace } from "./workspace.js";
+import type { Workspace } from "./workspace.js";
 
 const magic = Buffer.from("CRICUT01");
 const lifetime = 30 * 24 * 60 * 60_000;
@@ -33,7 +33,6 @@ export async function loadCheckpoint(workspace: Workspace, filename: string, mas
   try {
     const metadata = await file.stat();
     if (metadata.mtimeMs + lifetime <= Date.now()) { await rm(filename); return false; }
-    if (metadata.size > MAX_ARCHIVE_BYTES + 36) throw new Error("Workspace checkpoint is too large");
     try {
       const header = Buffer.alloc(20);
       const tag = Buffer.alloc(16);

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { createHash, timingSafeEqual } from "node:crypto";
-import { mkdir, readFile } from "node:fs/promises";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
+import { mkdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { createHTTPMCPServer, type ToolcraftHTTPServerHandle } from "toolcraft/http";
 import { hostedOAuth, HostedOAuthLoginError } from "toolcraft/http/hosted-oauth";
@@ -24,9 +24,8 @@ export async function startServer(): Promise<{ close(): Promise<void>; handle: T
   const directory = process.env.DATA_DIR ?? "/data";
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const storage = new SQLiteHostedOAuthStorage<StoredAccount>({ filename: join(directory, "oauth.sqlite"), key });
-  const tools = createWorkspaceTools(publicUrl);
-  const checkpoint = join(directory, "workspace.enc");
-  let workspace: Promise<Workspace> | undefined;
+  const tools = createWorkspaceTools();
+  const workspaces = new Map<string, Promise<Workspace>>();
   let closing: Promise<void> | undefined;
   const requests = new Set<Promise<void>>();
   const currentAuth = async (): Promise<CricutAuth> => {
@@ -37,6 +36,25 @@ export async function startServer(): Promise<{ close(): Promise<void>; handle: T
       return { accountId: current.accountId, auth };
     });
     return record.auth!;
+  };
+  const getWorkspace: McpServices["getWorkspace"] = async requestedId => {
+    const sessionId = requestedId ?? randomUUID();
+    assert(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(sessionId), "Invalid workspace session ID");
+    let workspace = workspaces.get(sessionId);
+    if (!workspace) {
+      const sessionDirectory = join(directory, "sessions", sessionId);
+      workspace = (async () => {
+        if (requestedId) {
+          assert(await stat(sessionDirectory).then(info => info.isDirectory(), () => false), "Workspace session not found. Start with exec or import without session_id.");
+        } else await mkdir(sessionDirectory, { recursive: true, mode: 0o700 });
+        const instance = new Workspace(new CricutCloudClient({ getAuth: currentAuth, allowNativeHelper: false }));
+        try { await loadCheckpoint(instance, join(sessionDirectory, "workspace.enc"), key); return instance; }
+        catch (error) { await instance.dispose(); throw error; }
+      })();
+      workspaces.set(sessionId, workspace);
+      void workspace.catch(() => { workspaces.delete(sessionId); });
+    }
+    return { sessionId, workspace: await workspace };
   };
   const oauth = hostedOAuth<StoredAccount, McpServices>({ publicUrl, storage, provider: {
     name: "Cricut",
@@ -51,16 +69,11 @@ export async function startServer(): Promise<{ close(): Promise<void>; handle: T
     async services({ credentials }) {
       const [link, owner] = await Promise.all([credentials.read(), storage.credentials.get(OWNER_RECORD)]);
       assert(owner?.auth && link.accountId === owner.accountId, "This connection is not authorized for the Cricut owner");
-      workspace ??= (async () => {
-        const instance = new Workspace(new CricutCloudClient({ getAuth: currentAuth, allowNativeHelper: false }));
-        try { await loadCheckpoint(instance, checkpoint, key); return instance; }
-        catch (error) { await instance.dispose(); throw error; }
-      })();
-      return { workspace: await workspace };
+      return { getWorkspace };
     }
   } });
   const instructions = await readFile(new URL("../skills/cricut/SKILL.md", import.meta.url), "utf8");
-  const server = await createHTTPMCPServer(tools.root, {
+  const server = await createHTTPMCPServer(tools, {
     name: "Private Cricut", version: "0.4.0", oauth, instructions,
     requestHandler(request, response) {
       if (closing) { response.writeHead(503, { "connection": "close" }); response.end("Server is stopping"); return true; }
@@ -70,10 +83,8 @@ export async function startServer(): Promise<{ close(): Promise<void>; handle: T
       const done = () => { requests.delete(pending); finished(); response.off("finish", done); response.off("close", done); };
       response.once("finish", done);
       response.once("close", done);
-      return tools.requestHandler?.(request, response) ?? false;
+      return false;
     }, errorReports: false,
-    maxRequestBytes: 64 * 1024, maxResponseBytes: 6 * 1024 * 1024,
-    maxConcurrentToolCalls: 1, maxQueuedToolCalls: 8, toolCallTimeoutMs: 65_000,
     allowedHosts: [new URL(publicUrl).host, "localhost", "127.0.0.1"]
   });
   const skill = { uri: "skill://cricut/SKILL.md", frontmatter: { name: "cricut", description: "Prepare artwork and manage private Cricut projects" }, resources: "dynamic" as const };
@@ -91,12 +102,16 @@ export async function startServer(): Promise<{ close(): Promise<void>; handle: T
     await Promise.all(requests);
     await handle.close();
     try {
-      if (workspace) {
-        const instance = await workspace;
-        try { await saveCheckpoint(instance, checkpoint, key); }
-        finally { await instance.dispose(); }
+      const failures: unknown[] = [];
+      for (const [sessionId, workspace] of workspaces) {
+        try {
+          const instance = await workspace;
+          try { await saveCheckpoint(instance, join(directory, "sessions", sessionId, "workspace.enc"), key); }
+          finally { await instance.dispose(); }
+        } catch (error) { failures.push(error); }
       }
-    } finally { tools.clear(); storage.close(); }
+      if (failures.length) throw new AggregateError(failures, "Workspace shutdown failed");
+    } finally { workspaces.clear(); storage.close(); }
   })();
   const onSignal = () => { void close().catch(() => { console.error("Shutdown checkpoint failed"); process.exitCode = 1; }); };
   process.once("SIGTERM", onSignal);

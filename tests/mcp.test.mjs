@@ -21,7 +21,7 @@ async function startServer() {
   })() };
 }
 
-test('private OAuth protects tools, preserves owner files across reconnects and exports exact bytes', async () => {
+test('private OAuth protects separate workspace sessions, restores both on restart and returns inline previews', async () => {
   const directory = await mkdtemp('.cricut-test-mcp-');
   const key = randomBytes(32);
   const connectionKey = randomBytes(32).toString('base64url');
@@ -64,21 +64,28 @@ test('private OAuth protects tools, preserves owner files across reconnects and 
     assert.equal(initialized.result.serverInfo.version, '0.4.0');
     assert.match(initialized.result.instructions, /in memory/);
     const listed = await rpc(tokens.access_token, 'tools/list').then(r => r.json());
-    assert.equal(listed.result.tools.length, 4);
+    assert.deepEqual(listed.result.tools.map(tool => tool.name).sort(), ['workspace__exec', 'workspace__import', 'workspace__read']);
     const importer = listed.result.tools.find(t => t.name === 'workspace__import');
     assert.deepEqual(importer._meta['openai/fileParams'], ['file']);
     assert.deepEqual(importer.inputSchema.properties.file.required, ['download_url', 'file_id']);
-    const call = (name, args) => rpc(tokens.access_token, 'tools/call', { name: `workspace__${name}`, arguments: args }).then(r => r.json());
+    let sessionId;
+    const call = (name, args, selected = sessionId) => rpc(tokens.access_token, 'tools/call', { name: `workspace__${name}`, arguments: { ...args, ...(selected ? { session_id: selected } : {}) } }).then(r => r.json());
     const written = await call('exec', { command: "printf 'memory survives reconnect' > /note.txt" });
     assert.notEqual(written.result.isError, true, JSON.stringify(written));
+    sessionId = JSON.parse(written.result.content[0].text).session_id;
+    assert.match(sessionId, /^[0-9a-f-]{36}$/);
+    const second = await call('exec', { command: "printf 'separate workspace' > /note.txt" }, null);
+    const secondId = JSON.parse(second.result.content[0].text).session_id;
+    assert.notEqual(secondId, sessionId);
+    assert.equal((await call('read', { path: '/note.txt' }, secondId)).result.content[0].text, 'separate workspace');
+    assert.equal((await call('read', { path: '/note.txt' }, '../../oauth.sqlite')).result.isError, true);
     await initialize();
     assert.equal((await call('read', { path: '/note.txt' })).result.content[0].text, 'memory survives reconnect');
-    const exported = await call('export', { path: '/note.txt' });
-    const url = new URL(JSON.parse(exported.result.content[0].text).download_url);
-    const download = await fetch(`${base}${url.pathname}`);
-    assert.equal(download.headers.get('cache-control'), 'no-store');
-    assert.equal(await download.text(), 'memory survives reconnect');
-    assert.equal((await fetch(`${base}/files/guessed`)).status, 404);
+    assert.notEqual((await call('exec', { command: 'magick -size 16x16 xc:red /preview.png' })).result.isError, true);
+    const preview = (await call('read', { path: '/preview.png' })).result.content[0];
+    assert.equal(preview.type, 'image');
+    assert.equal(preview.mimeType, 'image/png');
+    assert.deepEqual([...Buffer.from(preview.data, 'base64').subarray(0, 8)], [137,80,78,71,13,10,26,10]);
     const env = await call('exec', { command: 'env' });
     assert.equal(JSON.stringify(env).includes('never-expose-this-token'), false);
     await server.close();
@@ -90,6 +97,7 @@ test('private OAuth protects tools, preserves owner files across reconnects and 
     const afterRestart = await call('read', { path: '/note.txt' });
     assert.ok(afterRestart.result, JSON.stringify(afterRestart));
     assert.equal(afterRestart.result.content[0].text, 'memory survives reconnect');
+    assert.equal((await call('read', { path: '/note.txt' }, secondId)).result.content[0].text, 'separate workspace');
     const revoked = await fetch(`${base}/revoke`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ token: tokens.refresh_token, client_id: registration.client_id }) });
     assert.equal(revoked.status, 200);
     assert.equal((await rpc(tokens.access_token, 'tools/list')).status, 401);

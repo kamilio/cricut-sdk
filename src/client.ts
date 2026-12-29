@@ -29,15 +29,15 @@ export class CricutCloudClient {
   readonly getAuth: () => Promise<CricutAuth> | CricutAuth;
   private readonly fetcher: typeof fetch;
   private readonly clientVersion: string;
-  private readonly timeoutMs: number;
+  private readonly timeoutMs: number | undefined;
   private readonly allowNativeHelper: boolean;
   constructor(options: CricutClientOptions = {}) {
     this.getAuth = options.getAuth || resolveAuth;
     this.fetcher = options.fetch || fetch;
     this.clientVersion = options.clientVersion || "10.16.114";
-    this.timeoutMs = options.timeoutMs ?? 30000;
+    this.timeoutMs = options.timeoutMs;
     this.allowNativeHelper = options.allowNativeHelper ?? true;
-    assert(Number.isSafeInteger(this.timeoutMs) && this.timeoutMs > 0, "timeoutMs must be a positive integer");
+    assert(this.timeoutMs === undefined || (Number.isSafeInteger(this.timeoutMs) && this.timeoutMs > 0), "timeoutMs must be a positive integer");
   }
 
   async request(endpoint: string, options: RequestInit = {}): Promise<Response> {
@@ -54,12 +54,12 @@ export class CricutCloudClient {
     headers.set("Authorization", `Bearer ${auth.accessToken}`);
     headers.set("X-Cricut-Client", `design3.appdesign@${this.clientVersion}`);
     if (!headers.has("Accept")) headers.set("Accept", "application/json");
-    const deadline = AbortSignal.timeout(this.timeoutMs);
-    const signal = options.signal ? AbortSignal.any([options.signal, deadline]) : deadline;
+    const deadline = this.timeoutMs === undefined ? undefined : AbortSignal.timeout(this.timeoutMs);
+    const signal = deadline ? (options.signal ? AbortSignal.any([options.signal, deadline]) : deadline) : options.signal;
     let response: Response;
     try { response = await this.fetcher(url, { ...options, headers, signal, redirect: "error" }); }
     catch {
-      if (signal.aborted) throw new Error("Cricut request timed out or was cancelled");
+      if (signal?.aborted) throw new Error("Cricut request timed out or was cancelled");
       throw new Error("Cricut request failed before a response was received");
     }
     if (!response.ok) {
@@ -172,7 +172,7 @@ export class CricutCloudClient {
     assert(url.protocol === "https:" && (url.hostname === "cricut.com" || url.hostname.endsWith(".cricut.com")) &&
       !url.username && !url.password && !url.port, "Print bitmap URL must use the Cricut HTTPS CDN");
     let response: Response;
-    try { response = await this.fetcher(url, { signal: AbortSignal.timeout(this.timeoutMs), redirect: "error" }); }
+    try { response = await this.fetcher(url, { signal: this.timeoutMs === undefined ? undefined : AbortSignal.timeout(this.timeoutMs), redirect: "error" }); }
     catch { throw new Error("Cricut print bitmap download failed or timed out"); }
     assert(response.ok, `Cricut print bitmap download: HTTP ${response.status}`);
     const blob = await response.blob();
@@ -249,9 +249,6 @@ async function validateImage(image: Blob): Promise<PNG | undefined> {
     assert(image.size >= 33 && header.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) &&
       header.toString("ascii", 12, 16) === "IHDR" && header.readUInt32BE(16) > 0 && header.readUInt32BE(20) > 0,
       "The file is not a PNG with valid dimensions");
-    // Bound the decoder's RGBA allocation before processing compressed image data.
-    assert(header.readUInt32BE(16) * header.readUInt32BE(20) <= 64_000_000,
-      "PNG images must contain at most 64 million pixels");
     try { return PNG.sync.read(Buffer.from(await image.arrayBuffer())); }
     catch { throw new Error("The file is not a PNG with valid pixel data and checksums"); }
   } else {
@@ -259,7 +256,7 @@ async function validateImage(image: Blob): Promise<PNG | undefined> {
     try {
       const bytes = Buffer.from(await image.arrayBuffer());
       assert(bytes.at(-2) === 255 && bytes.at(-1) === 217);
-      jpeg.decode(bytes, { tolerantDecoding: false, maxResolutionInMP: 64, maxMemoryUsageInMB: 512 });
-    } catch { throw new Error("The file is not a complete JPEG with valid pixel data, up to 64 megapixels"); }
+      jpeg.decode(bytes, { tolerantDecoding: false, maxResolutionInMP: Infinity, maxMemoryUsageInMB: Infinity });
+    } catch { throw new Error("The file is not a complete JPEG with valid pixel data"); }
   }
 }

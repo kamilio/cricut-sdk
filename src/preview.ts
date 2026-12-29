@@ -169,8 +169,7 @@ export function renderStickerPix(canvas: Canvas, artwork: StickerPixArtwork[]) {
     const size = layer.LayerNativeSize!, mapping = fill.FillBitmapToLayerNativeSize;
     assert(!mapping || (mapping.Width === size.Width && mapping.Height === size.Height), `${name}: unsupported bitmap size mapping`);
     const png = Buffer.from(input.png);
-    assert(png.length >= 24 && png.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) &&
-      png.readUInt32BE(16) * png.readUInt32BE(20) <= 64_000_000, `${name}: expected a PNG up to 64 megapixels`);
+    assert(png.length >= 24 && png.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])), `${name}: expected a PNG`);
     // Decode once to reject truncated/corrupt images before the renderer can omit them.
     const actualPixels = PNG.sync.read(png);
     const metadata = (fill.PrintMetaData as NativeRecord)?.FillSize as { Width?: number; Height?: number } | undefined;

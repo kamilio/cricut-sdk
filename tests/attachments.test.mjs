@@ -8,6 +8,7 @@ test('attachments accept ChatGPT signed URLs without forwarding credentials or f
     calls++;
     assert.equal(options.redirect, 'error');
     assert.equal(options.headers, undefined);
+    assert.equal(options.signal, undefined);
     return new Response(Uint8Array.of(0, 255, 128));
   });
   assert.deepEqual(bytes, Uint8Array.of(0, 255, 128));
@@ -15,5 +16,5 @@ test('attachments accept ChatGPT signed URLs without forwarding credentials or f
     await assert.rejects(downloadAttachment(url, undefined, () => { calls++; throw Error('unexpected'); }));
   }
   assert.equal(calls, 1);
-  await assert.rejects(downloadAttachment('https://files.oaiusercontent.com/a', undefined, async () => new Response('x', { headers: { 'content-length': '999999999' } })), /20 MiB/);
+  assert.deepEqual(await downloadAttachment('https://files.oaiusercontent.com/a', undefined, async () => new Response('x', { headers: { 'content-length': '999999999' } })), new TextEncoder().encode('x'));
 });

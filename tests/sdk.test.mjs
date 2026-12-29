@@ -257,14 +257,14 @@ test("native downloads reject HTML and mislabeled images before returning data",
   assert.equal(requests, 2);
 });
 
-test("sticker uploads reject corrupt, truncated, empty and oversized PNGs before any cloud write", async () => {
+test("sticker uploads reject corrupt, truncated, empty and invalid-dimension PNGs before any cloud write", async () => {
   let requests = 0;
   const client = new CricutCloudClient({ getAuth: () => auth, fetch: async () => { requests++; return json({}); } });
   const corrupt = Buffer.from(png); corrupt[corrupt.indexOf('IDAT') + 4] ^= 1;
   const oversized = Buffer.from(png); oversized.writeUInt32BE(100000, 16); oversized.writeUInt32BE(100000, 20);
   const empty = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGBgAAAABQABpfZFQAAAAABJRU5ErkJggg==', 'base64');
   await assert.rejects(client.uploadImage(new Blob([empty], { type: 'image/png' }), 'empty.png'), /fully transparent/);
-  await assert.rejects(client.uploadImage(new Blob([oversized], { type: 'image/png' }), 'large.png'), /64 million/);
+  await assert.rejects(client.uploadImage(new Blob([oversized], { type: 'image/png' }), 'large.png'), /pixel data|checksums/);
   for (const bytes of [png.subarray(0, 33), png.subarray(0, png.length - 12), corrupt]) {
     await assert.rejects(client.uploadImage(new Blob([bytes], { type: 'image/png' }), 'sticker.png'));
   }

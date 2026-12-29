@@ -7,10 +7,7 @@ import { OWNER_RECORD, type StoredAccount } from "./server.js";
 import type { CricutAuth } from "./types.js";
 
 const chunks: Buffer[] = [];
-let length = 0;
 for await (const chunk of process.stdin) {
-  length += chunk.length;
-  assert(length <= 64 * 1024, "Session input is too large");
   chunks.push(chunk);
 }
 const auth = JSON.parse(Buffer.concat(chunks).toString("utf8")) as CricutAuth;

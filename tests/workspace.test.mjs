@@ -3,6 +3,8 @@ import test from 'node:test';
 import { spawnSync } from 'node:child_process';
 import { Workspace } from '../dist/workspace.js';
 import { CricutCloudClient } from '../dist/client.js';
+import { encodeNative, encodeCanvas, decodeCanvas, graphicGroup } from '../dist/native.js';
+import { CANVAS_MEDIA_TYPE, IMAGE_MEDIA_TYPE } from '../dist/client.js';
 
 test('workspace retains files, cwd and variables while isolating other workspaces', async () => {
   const a = new Workspace(new CricutCloudClient());
@@ -33,6 +35,85 @@ test('ImageMagick creates, resizes and identifies real PNG artwork entirely in m
     assert.equal(result.exitCode, 0, result.stderr);
     assert.equal(result.stdout, '60x40');
     assert.deepEqual((await workspace.read('/small.png')).slice(0, 8), Uint8Array.of(137,80,78,71,13,10,26,10));
+  } finally { await workspace.dispose(); }
+});
+
+test('workspace files and output have no default application quotas', async () => {
+  const workspace = new Workspace(new CricutCloudClient());
+  try {
+    const written = await workspace.exec("printf '%300000s' x > /large.txt && wc -c < /large.txt");
+    assert.equal(written.exitCode, 0, written.stderr);
+    assert.equal(written.stdout.trim(), '300000');
+    const output = await workspace.exec("printf '%300000s' x");
+    assert.equal(output.exitCode, 0, output.stderr);
+    assert.equal(output.stdout.length, 300000);
+    await workspace.write('/large.bin', new Uint8Array(21 * 1024 * 1024));
+    assert.equal((await workspace.read('/large.bin')).length, 21 * 1024 * 1024);
+    assert.equal((await workspace.exec('echo recovered')).stdout, 'recovered\n');
+  } finally { await workspace.dispose(); }
+});
+
+test('SVG artwork can be iterated, encoded as video and extracted back into a preview', async () => {
+  const workspace = new Workspace(new CricutCloudClient());
+  try {
+    await workspace.write('/art.svg', new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg" width="160" height="120"><rect width="160" height="120" fill="red"/></svg>'));
+    const svg = await workspace.exec('svgo /art.svg -o /clean.svg && rsvg-convert /clean.svg -o /art.png && magick /art.png -resize 80x60 /small.png');
+    assert.equal(svg.exitCode, 0, svg.stderr);
+    const encoded = await workspace.exec('ffmpeg -v error -loop 1 -i /small.png -t 0.2 -r 5 -c:v libx264 -pix_fmt yuv420p /clip.mp4');
+    assert.equal(encoded.exitCode, 0, encoded.stderr);
+    const probe = await workspace.exec('ffprobe -v error -show_entries stream=width,height,codec_name -of json /clip.mp4');
+    assert.equal(probe.exitCode, 0, probe.stderr);
+    assert.deepEqual(JSON.parse(probe.stdout).streams.map(({ width, height, codec_name }) => ({ width, height, codec_name })), [{ width: 80, height: 60, codec_name: 'h264' }]);
+    const extracted = await workspace.exec('ffmpeg -v error -i /clip.mp4 -frames:v 1 /frame.png && identify -format "%wx%h" /frame.png');
+    assert.equal(extracted.exitCode, 0, extracted.stderr);
+    assert.equal(extracted.stdout, '80x60');
+    assert.deepEqual((await workspace.read('/frame.png')).slice(0, 8), Uint8Array.of(137,80,78,71,13,10,26,10));
+  } finally { await workspace.dispose(); }
+});
+
+test('iterated artwork uploads and saves a verified Cricut project through workspace commands', async () => {
+  const image = { ImageRootGraphic: graphicGroup('upload', [{
+    GraphicId: 'layer', Transform: { A: 1, D: 1 }, Visible: true,
+    LayerGraphic: { LayerOutputType: 3, LayerNativeSize: { Width: 300, Height: 300 }, LayerData: new Uint8Array([1]),
+      LayerFill: { FillType: 2, FillBitmap: { PrintMetaData: { FillSize: { Width: 300, Height: 300 } } } } }
+  }]) };
+  let uploaded, saved, writes = 0;
+  const client = new CricutCloudClient({ allowNativeHelper: false,
+    getAuth: () => ({ accessToken: 'fixture-secret', userUuid: 'fixture-owner' }),
+    fetch: async (url, init) => {
+      assert.equal(init.headers.get('Authorization'), 'Bearer fixture-secret');
+      const path = new URL(url).pathname;
+      if (path === '/imagegenerator/v3/uploads/images') {
+        uploaded = new Uint8Array(await init.body.get('image').arrayBuffer());
+        return Response.json({ image_id: -1, image_uuid: 'uploaded' });
+      }
+      if (path === '/canvas/v5/images/-1/uploaded') return new Response(encodeNative('ImageBody', image), { headers: { 'Content-Type': IMAGE_MEDIA_TYPE } });
+      if (path === '/canvas/v5/canvases' && init.method === 'POST') {
+        saved = decodeCanvas(init.body); writes++;
+        return Response.json({ canvasId: 'saved' });
+      }
+      if (path === '/canvas/v5/canvases/saved' && (init.method ?? 'GET') === 'GET') return new Response(encodeCanvas(saved), { headers: { 'Content-Type': CANVAS_MEDIA_TYPE } });
+      throw new Error(`Unexpected cloud operation ${init.method} ${path}`);
+    }
+  });
+  const workspace = new Workspace(client);
+  try {
+    const run = async command => {
+      const result = await workspace.exec(command);
+      assert.equal(result.exitCode, 0, result.stderr);
+      return result.stdout;
+    };
+    await run('magick -size 300x300 xc:none -fill red -draw "circle 150,150 150,30" /source.png && magick /source.png -flop /art.png');
+    await run('cricut images upload /art.png --output json > /upload.json');
+    assert.deepEqual(uploaded, await workspace.read('/art.png'));
+    await run(`jq '{name:"Local workflow",images:[{name:"Circle",imageId:.image_id,imageUuid:.image_uuid,width:1,height:1}]}' /upload.json > /manifest.json`);
+    await run('cricut stickers build /manifest.json /sheets --output json');
+    await run('cricut stickers check /sheets/sheet-1.pb --output json');
+    assert.equal(JSON.parse(await run('cricut canvases create /sheets/sheet-1.pb --output json')).canvasId, 'saved');
+    assert.equal(JSON.parse(await run('cricut canvases verify saved /sheets/sheet-1.pb --output json')).ok, true);
+    assert.equal(writes, 1);
+    assert.equal(saved.CanvasName.startsWith('Local workflow'), true);
+    assert.equal((await run('env')).includes('fixture-secret'), false);
   } finally { await workspace.dispose(); }
 });
 

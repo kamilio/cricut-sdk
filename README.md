@@ -357,8 +357,8 @@ PNG uploads use Cricut's default alpha tracing for sticker outlines, disconnecte
 shapes and transparent holes. An opaque white center prints white and does not
 become a cutout. The print-only upload option produces rectangular cut paths and
 is deliberately not used. Corrupt PNGs, invalid checksums, missing pixel data,
-fully transparent uploads and images above 64 million pixels are rejected before
-upload. Tracing is approximate, so inspect small details and faint alpha in
+fully transparent uploads are rejected before upload. Tracing is approximate, so
+inspect small details and faint alpha in
 Design Space before cutting.
 
 For a sheet whose relative positions must stay together, attach its graphics:
@@ -434,7 +434,8 @@ then need a refresh credential or a fresh same-account desktop session.
 
 ## Errors and testing
 
-Cloud requests have a 30-second default deadline, including response consumption.
+Cloud requests have no default deadline. A supplied `timeoutMs` applies through
+response consumption.
 They reject redirects and restrict credentials to `https://apis.cricut.com`.
 `CricutHttpError` exposes `status`, `method`, `path` and the original `retryAfter`
 header without printing response bodies or tokens. There are no automatic write
@@ -477,36 +478,50 @@ private and requires the owner's connection key. It is not a public directory ap
 flowchart LR
     ChatGPT --> OAuth[Private OAuth]
     OAuth --> Tools[Toolcraft MCP]
-    Tools --> Workspace[Owner's in-memory SafeFS and safe-bash]
+    Tools --> Workspace[Session's in-memory SafeFS and safe-bash]
     Workspace --> Images[ImageMagick Wasm]
     Workspace --> Client[Cricut SDK]
     Client --> Cloud[Cricut API]
     OAuth --> Storage[SQLite with encrypted credentials on persistent disk]
     Client --> Storage
-    Workspace -->|Graceful shutdown| Archive[Encrypted ZIP on persistent disk]
+    Workspace -->|Graceful shutdown| Archive[Session directory on persistent disk]
     Archive -->|Startup restore| Workspace
 ```
 
 `workspace__exec` runs the CLI and image tools. `workspace__import` accepts ChatGPT
-attachments, `workspace__read` returns text or image previews, and
-`workspace__export` creates a download link valid for 10 minutes. Anyone holding
-that unguessable link can download the exported file until it expires. Imports
-are restricted to HTTPS ChatGPT attachment hosts and 20 MiB. Downloads never
-forward Cricut credentials.
+attachments and `workspace__read` returns text or inline image previews. Finished
+artwork is saved to the owner's Cricut account through the CLI. There is no file
+export endpoint. Imports are restricted to HTTPS ChatGPT attachment hosts.
+Attachment requests never forward Cricut credentials.
 
-The owner shares one workspace across chats. Files, cwd and shell variables stay in
-memory between calls and HTTP reconnects. On SIGTERM or SIGINT the server drains
-requests, saves an AES-256-GCM encrypted ZIP, and exits. Startup restores the ZIP
-from `DATA_DIR`. The checkpoint expires after 30 days. There is no per-operation
+The iterative artwork loop includes ImageMagick, SVG optimization/rendering
+(`svgo`, `rsvg-convert`), FFmpeg/FFprobe, jq, XML tools, archives, search and hashes.
+Render a PNG preview, inspect it, edit the source and render again. The app does
+not impose quotas on files, output, memory, execution time or command counts.
+Shared library budgets are opt-in for callers. Compiled engines still have their
+own address-space and implementation constraints, and actual host memory is finite.
+Binary output belongs in workspace files. Host devices, general network access
+and desktop helpers are not available. Inspect installed commands with `compgen -c`
+and codecs with `ffmpeg -encoders`.
+
+Start an artwork session by omitting `session_id` from exec or import. Both return
+the new ID. Pass that ID to subsequent calls; read requires it. Each session has
+its own memory filesystem, cwd and shell variables, plus a private
+`DATA_DIR/sessions/ID` directory. IDs are owned by the authenticated Cricut account
+and remain usable across HTTP reconnects and process restarts. They do not depend
+on MCP transport sessions or assume one transport session per ChatGPT conversation.
+On SIGTERM or SIGINT the server drains requests, saves each workspace as an
+AES-256-GCM encrypted ZIP, and exits. A session restores its ZIP when first used
+after startup. The checkpoint expires after 30 days. There is no per-operation
 checkpoint. Crashes and forced termination can lose changes since the last save.
-Use separate directories for unrelated work and export important files. The
-workspace retains at most 128 MiB. OAuth records and renewable Cricut credentials
+Use separate sessions for unrelated work and save finished projects to Cricut.
+OAuth records and renewable Cricut credentials
 are committed immediately to SQLite on the persistent disk.
 Disconnecting a ChatGPT OAuth grant does not delete the separately provisioned
 owner account. Keep the encryption key stable and run only one server process for
 this account. The workspace key is derived separately from the OAuth storage key.
 The ZIP survives process replacement on the same disk. A different server needs
-a copy of the checkpoint and the same key. Off-server upload is not configured.
+a copy of the checkpoint and the same key. No backup service is configured.
 
 The SDK defaults to disk. `createCricutSDK({ fs })` accepts a Toolcraft filesystem
 adapter. Binary operations require `readBytes`, and sheet creation and nesting
@@ -542,7 +557,7 @@ is needed, and apps share the server's memory without fixed per-app allocations.
 Build the checkout in `/opt/cricut-mcp`, create the `cricut-mcp` system user, put
 the environment settings in a root-readable `/etc/cricut-mcp.env` (mode 0600),
 and install [the systemd unit](deploy/cricut-mcp.service). It uses
-`/var/lib/cricut-mcp` for persistent state and gives shutdown three minutes to
+`/var/lib/cricut-mcp` for persistent state and waits for graceful shutdown to
 finish. Provision the account before starting the service. Keep the service
 stopped when running the provisioning command against its SQLite database.
 

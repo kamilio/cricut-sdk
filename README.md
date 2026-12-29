@@ -145,6 +145,26 @@ sheet. `canvases verify` compares exact native data and can report a difference
 after that regeneration. Do not discard differences in original artwork to hide
 this effect. A successful format check is not physical machine calibration.
 
+### Direct-device boundary
+
+Inspection of Design Space 10.16.114 confirms that its Gemini device path uses
+an encrypted session and a combined print/cut job. The 4 × 7 job requires media
+size `5013`, media type `2030`, a **1200 × 2100 JPEG no larger than 1 MiB**, and
+separate **PLT cutting instructions**. A canvas `.pb` or its preview PNG cannot
+be sent directly as that job. The app rejects 4 × 6 media for print/cut jobs.
+
+```text
+CLI/SDK → native sheet → cloud project       implemented
+                         ↓
+                Design Space → device       current printing path
+CLI/SDK → encrypted device job → device      not implemented
+```
+
+Direct operation still needs a transport, device handshake, coordinated raster
+and cut-data generation, and job/status handling. These have not been verified
+on hardware. In particular, a successful app preview does not verify physical
+alignment, kiss-cut depth or backing preservation.
+
 ## General cloud commands
 
 ```sh

@@ -145,6 +145,58 @@ sheet. `canvases verify` compares exact native data and can report a difference
 after that regeneration. Do not discard differences in original artwork to hide
 this effect. A successful format check is not physical machine calibration.
 
+### Replace and verify stickers without app automation
+
+```sh
+# check reports graphicId for each sticker
+cricut stickers check sheet.pb --output json
+cricut images upload replacement.png --name 'New sticker' --output json
+cricut stickers replace sheet.pb revised.pb --graphic-id STICKER_GRAPHIC_UUID \
+  --image-id=-123 --image-uuid UPLOAD_UUID --name 'New sticker' --max-size 1.2
+cricut stickers preview revised.pb proof.png --output json
+cricut canvases update CANVAS_UUID revised.pb
+cricut canvases verify CANVAS_UUID revised.pb --output json
+```
+
+`replace` keeps the selected sticker's outer top-left position and rotation,
+preserves the new image's proportions, and makes its largest **outer** side
+exactly `max-size` inches, including the existing border. It clears the old
+print/border cache and gives the replacement fresh graphic IDs. Other stickers
+stay unchanged. An overlap or unsafe size fails without saving a file. Both
+`replace` and `preview` refuse to overwrite existing output.
+
+`preview` reads Cricut's actual print PNGs and decodes the native cut paths using
+the official installed path helper. It does not launch or automate Design Space.
+The helper is found in `~/Applications` or `/Applications` on macOS. On other
+installations, set `CRICUT_PATH_OPERATION` to its executable. Path decoding also
+needs a valid Cricut session for account-specific settings.
+
+The proof checks artwork alpha against the native path, connected outer borders,
+cached print artwork, and any saved border outlines. It requires at least 97%
+pixel intersection-over-union for source artwork and 98% for cached borders.
+These tolerances allow tracing and rasterization differences. Unsupported bitmap
+adjustments, hidden contours and cache transforms fail explicitly. Every sticker
+must form one connected outer piece. A gray edge shows the cut boundary in the
+300 DPI PNG. **This is a layout proof, not calibrated printer artwork or a device
+job.** Its result includes `deviceJob: false` and `physicalCutVerified: false`.
+Full vector bounds are checked before raster clipping, allowing the two-source-pixel
+origin offset observed in Cricut uploads and one proof pixel for cached borders.
+
+```ts
+import { replaceStickerPixImage, renderStickerPix } from '@kamils-jamco/cricut-sdk'
+
+const revised = replaceStickerPixImage(canvas, graphicId, {
+  name: 'New sticker', image: await client.getImage(imageId, imageUuid), maxSize: 1.2,
+}, userUuid)
+const { png, report } = await client.previewStickerPix(revised)
+// Pure offline rendering is also available when assets are already loaded:
+// renderStickerPix(canvas, [{ graphicId, png, cutPath, cachedBorderPath, cachedPrintPath }, ...])
+```
+
+`client.getImageFill(imageId, imageUuid, fileName)` downloads the PNG referenced
+by a native image. The CDN request never carries the account token. The
+command-shaped SDK exposes `sdk.stickers.replace()` and `sdk.stickers.preview()`.
+
 ### Direct-device boundary
 
 Inspection of Design Space 10.16.114 confirms that its Gemini device path uses

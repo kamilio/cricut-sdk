@@ -12,6 +12,11 @@ const paths: Promise<string[] | { output: string }> = sdk.paths.encrypt({ file: 
 const encoded: Promise<{ output: string }> = sdk.native.encode({ file: 'canvas.json', destination: 'canvas.pb' });
 const stickerSheets = sdk.stickers.build({ file: 'manifest.json', destination: 'sheets' });
 const stickerCheck = sdk.stickers.check({ file: 'sheets/sheet-1.pb' });
+const stickerPreview = sdk.stickers.preview({ file: 'sheets/sheet-1.pb', destination: 'proof.png' });
+const stickerReplacement = sdk.stickers.replace({ file: 'sheet.pb', destination: 'revised.pb', graphicId: 'sticker',
+  imageId: -123, imageUuid: 'upload', name: 'New sticker', maxSize: 1.2 });
+// @ts-expect-error Replacements require an explicit maximum outer side.
+sdk.stickers.replace({ file: 'sheet.pb', destination: 'revised.pb', graphicId: 'sticker', imageId: -123, imageUuid: 'upload', name: 'New sticker' });
 // @ts-expect-error StickerPix builds require a new output directory.
 sdk.stickers.build({ file: 'manifest.json' });
 // @ts-expect-error An image ID must be numeric.

@@ -8,6 +8,7 @@ export * from "./types.js";
 export * from "./native.js";
 export * from "./api-map.js";
 export * from "./stickerpix.js";
+export { renderStickerPix, type StickerPixArtwork } from "./preview.js";
 
 export function createCricutSDK(options: CricutClientOptions = {}) {
   const commands = createRoot(new CricutCloudClient(options));

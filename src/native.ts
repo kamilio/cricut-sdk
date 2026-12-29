@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import protobuf from "protobufjs";
 import descriptor from "./schema.json" with { type: "json" };
 import type { Canvas, Graphic, ImageBody, Matrix, NativeRecord, Placement } from "./types.js";
@@ -18,7 +21,9 @@ export function processCutPaths(paths: string[], settings: NativeRecord, operati
   assert(Array.isArray(paths) && paths.length > 0 && paths.every(path => typeof path === "string" && path.trim()), "Supply nonempty path strings");
   const bytes = pathProtocol.encode(pathProtocol.fromObject({ logId: "PATH_OPERATION", userSettings: settings, [operation]: { pathData: paths } })).finish();
   const header = Buffer.alloc(4); header.writeUInt32LE(bytes.length);
-  const executable = process.env.CRICUT_PATH_OPERATION || "/Applications/Cricut Design Space.app/Contents/Resources/plugins/path-operation/CricutPathOperation";
+  const helper = "Cricut Design Space.app/Contents/Resources/plugins/path-operation/CricutPathOperation";
+  const executable = process.env.CRICUT_PATH_OPERATION || [join(homedir(), "Applications", helper), join("/Applications", helper)].find(existsSync);
+  assert(executable, "Install Design Space or set CRICUT_PATH_OPERATION to its path helper executable");
   let output: Buffer;
   try {
     output = execFileSync(executable, [], { input: Buffer.concat([header, bytes]), timeout: 10000,

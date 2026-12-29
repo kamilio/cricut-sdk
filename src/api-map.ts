@@ -12,6 +12,7 @@ export const apiMap = {
     { name: "removeImageFromLibrary", method: "GET", path: "/content/Images/removemy?imageId={imageId}", note: "Mutates the library despite using GET" },
     { name: "deleteImageFile", method: "DELETE", path: "/imageupload/v1/Images/user/{imageId}/{imageUuid}" },
     { name: "getImage", method: "GET", path: "/canvas/v5/images/{imageId}/{imageUuid}", response: "application/vnd.cricut.image-v5+protobuf" },
+    { name: "getImageFill", method: "GET", path: "/canvas/v5/images/{imageId}/{imageUuid}/layerfillUrl/{fileName}", note: "Download returned Cricut CDN PNG without forwarding account credentials" },
     { name: "getProjectId", method: "GET", path: "/projects/Projects/canvasId/{legacyCanvasId}/projectId" },
     { name: "getProject", method: "GET", path: "/projects/Projects/{projectId}" },
     { name: "deleteProject", method: "DELETE", path: "/projects/Projects/{projectId}" }

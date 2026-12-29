@@ -7,7 +7,7 @@ import { CricutCloudClient, projectUrl } from "./client.js";
 import { apiMap } from "./api-map.js";
 import { decodeCanvas, encodeCanvas, nativeType, NATIVE_SCHEMA_VERSION } from "./native.js";
 import type { Canvas } from "./types.js";
-import { STICKERPIX, createStickerPixSheets, layoutStickerPix, validateStickerPix } from "./stickerpix.js";
+import { STICKERPIX, createStickerPixSheets, layoutStickerPix, replaceStickerPixImage, validateStickerPix } from "./stickerpix.js";
 
 const id = S.String({ minLength: 1 });
 const file = S.String({ description: "Local file path", minLength: 1 });
@@ -22,6 +22,22 @@ export function createRoot(client = new CricutCloudClient()) {
         const report = validateStickerPix(await canvasFile(params.file));
         assert(report.ok, report.errors.join("; "));
         return report;
+      } }),
+      defineCommand({ name: "preview", description: "Read print artwork and cut paths, reject mismatches and write a 300 DPI layout proof PNG; no printing or app automation", positional: ["file", "destination"], params: S.Object({ file, destination: file }), handler: async ({ params }) => {
+        const result = await client.previewStickerPix(await canvasFile(params.file));
+        assert(result.report.ok, result.report.errors.join("; "));
+        await writeFile(params.destination, result.png, { flag: "wx" });
+        return { output: params.destination, ...result.report };
+      } }),
+      defineCommand({ name: "replace", description: "Replace one sticker by graphic ID, clear its old outline and save a new native file; largest outer side includes the border", positional: ["file", "destination"], params: S.Object({ file, destination: file,
+        graphicId: id, imageId: S.Number({ jsonType: "integer" }), imageUuid: id, name: id,
+        maxSize: S.Number({ exclusiveMinimum: 0, description: "Largest outer cut side in inches, including border" }) }), handler: async ({ params }) => {
+        const canvas = await canvasFile(params.file), auth = await client.getAuth();
+        assert(auth.userUuid, "The owning user UUID is required");
+        const result = replaceStickerPixImage(canvas, params.graphicId, { name: params.name,
+          image: await client.getImage(params.imageId, params.imageUuid), maxSize: params.maxSize }, auth.userUuid);
+        await writeFile(params.destination, encodeCanvas(result), { flag: "wx" });
+        return { output: params.destination, ...validateStickerPix(result) };
       } }),
       defineCommand({ name: "build", description: "Build native sheets from a manifest of uploaded images into a new directory; does not save cloud projects or print", positional: ["file", "destination"], params: S.Object({ file, destination: file }), handler: async ({ params }) => {
         const manifest = JSON.parse(await readFile(params.file, "utf8"));

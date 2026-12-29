@@ -150,9 +150,41 @@ export function createStickerPixSheets(name: string, items: StickerPixItem[], us
   });
 }
 
+/** Replace one sticker, retaining its outer top-left position and quarter-turn.
+ * maxSize includes the existing border. Reject collisions instead of moving neighbors. */
+export function replaceStickerPixImage(canvas: Canvas, graphicId: string,
+  item: { name: string; image: ImageBody; maxSize: number }, userUuid: string): Canvas {
+  const before = validateStickerPix(canvas);
+  assert(before.ok, before.errors.join("; "));
+  assert(positive(item.maxSize), "Maximum outer size must be positive finite inches");
+  const result = decodeCanvas(encodeCanvas(canvas));
+  const stickers = result.CanvasRootGraphic!.GraphicContainer!.Children!;
+  const index = stickers.findIndex(g => g.GraphicId === graphicId);
+  assert(index >= 0, "Sticker graphic ID was not found");
+  const g = stickers[index], p = before.stickers[index];
+  const sticker = g.GraphicContainer!.StickerizedGraphic as NativeRecord;
+  const border = (sticker.Border as NativeRecord).Width as number / 72;
+  assert(item.maxSize > border * 2, "Maximum outer size must exceed the border on both sides");
+  const image = placeImage(item.image, { name: item.name, width: 1, height: 1 }, userUuid);
+  const size = image.NativeSize!, scale = (item.maxSize - border * 2) / Math.max(size.Width!, size.Height!);
+  const width = size.Width! * scale, height = size.Height! * scale;
+  image.Transform = { ...identity(), A: scale * 72, D: scale * 72 };
+  g.GraphicId = randomUUID();
+  g.DisplayName = item.name;
+  g.NativeSize = { Width: width * 72, Height: height * 72 };
+  g.Transform = p.rotation ? { A: 0, B: 1, C: -1, D: 0,
+    E: (p.x + border + height) * 72, F: (p.y + border) * 72 } : identity((p.x + border) * 72, (p.y + border) * 72);
+  g.GraphicContainer!.Children = [image];
+  // Includes unknown cache fields which can still refer to the previous graphic.
+  sticker.Cache = { Layers: [] };
+  const report = validateStickerPix(result);
+  assert(report.ok, report.errors.join("; "));
+  return decodeCanvas(encodeCanvas(result));
+}
+
 /** Validate the supported SDK sheet structure. Unsupported geometry fails closed. */
 export function validateStickerPix(canvas: Canvas) {
-  const errors: string[] = [], warnings: string[] = [], bounds: (Rect & { name: string; rotation: 0 | 90 })[] = [];
+  const errors: string[] = [], warnings: string[] = [], bounds: (Rect & { graphicId: string; name: string; rotation: 0 | 90 })[] = [];
   const require = (value: unknown, message: string) => { if (!value) errors.push(message); };
   require(canvas.ProjectTypes?.length === 1 && canvas.ProjectTypes[0] === "F459", "Expected StickerPix sticker intent F459");
   require(canvas.CanvasType === 0, "Expected an OpenCanvas StickerPix project");
@@ -163,7 +195,7 @@ export function validateStickerPix(canvas: Canvas) {
     return t && t.A === 1 && t.D === 1 && !t.B && !t.C && [t.E ?? 0, t.F ?? 0].every(Number.isFinite);
   };
   const root = canvas.CanvasRootGraphic;
-  require(unscaled(root) && !root?.Transform?.E && !root?.Transform?.F && root?.Visible !== false && !!root?.GraphicContainer?.GraphicGroup, "Expected an untransformed visible sheet root");
+  require(unscaled(root) && !root?.Transform?.E && !root?.Transform?.F && root?.Visible !== false && !root?.MirrorHorizontal && !root?.MirrorVertical && !!root?.GraphicContainer?.GraphicGroup, "Expected an untransformed visible sheet root");
   const stickers = root?.GraphicContainer?.Children || [];
   require(stickers.length > 0, "The sheet has no stickers");
   for (const [index, g] of stickers.entries()) {
@@ -174,17 +206,18 @@ export function validateStickerPix(canvas: Canvas) {
     const visit = (n: Graphic, top: boolean) => {
       if (!top) require(unscaled(n) && !n.Transform?.E && !n.Transform?.F, `${name}: unsupported nested transform`);
       require(n.Visible !== false, `${name}: hidden artwork is unsupported`);
+      require(!n.MirrorHorizontal && !n.MirrorVertical, `${name}: mirrored artwork is unsupported`);
       if (n.LayerGraphic) layers.push(n);
       else require(!!n.GraphicContainer?.GraphicGroup, `${name}: expected a raster image group`);
       for (const child of n.GraphicContainer?.Children || []) visit(child, false);
     };
     const rotated = g.Transform?.A === 0 && g.Transform.B === 1 && g.Transform.C === -1 && g.Transform.D === 0;
-    require((unscaled(g) || rotated) && g.Visible !== false && children.length === 1 && s?.StickerType === 2 && s.CutInteriorShape === false && s.CutDieCutEdge === false,
+    require((unscaled(g) || rotated) && g.Visible !== false && !g.MirrorHorizontal && !g.MirrorVertical && children.length === 1 && s?.StickerType === 2 && s.CutInteriorShape === false && s.CutDieCutEdge === false,
       `${name}: expected one visible kiss-cut sticker without interior cuts`);
     require(typeof border === "number" && border >= 0.2 / 2.54 * 72, `${name}: border must be at least 2 mm`);
     if (image) visit(image, true);
     const layer = layers[0]?.LayerGraphic, size = layer?.LayerNativeSize;
-    require(layers.length === 1 && layer?.LayerOutputType === 3 && !!layer.LayerFill?.FillBitmap && !!layer.LayerData, `${name}: expected one Print Then Cut bitmap layer`);
+    require(layers.length === 1 && layer?.LayerOutputType === 3 && !layer.LayerPolarity && !!layer.LayerFill?.FillBitmap && !!layer.LayerData, `${name}: expected one Print Then Cut bitmap layer`);
     require(t && positive(t.A ?? 0) && positive(t.D ?? 0) && !t.B && !t.C && !t.E && !t.F, `${name}: unsupported image placement`);
     const w = (size?.Width ?? NaN) * (t?.A ?? NaN) / 72, h = (size?.Height ?? NaN) * (t?.D ?? NaN) / 72;
     require(positive(w) && positive(h) && w >= STICKERPIX.minItemSize && h >= STICKERPIX.minItemSize, `${name}: artwork must be at least 0.2 inches in both dimensions`);
@@ -194,7 +227,7 @@ export function validateStickerPix(canvas: Canvas) {
     else if (Math.min(pixels!.Width! / w, pixels!.Height! / h) < STICKERPIX.minDpi) warnings.push(`${name}: print resolution is below 200 DPI`);
     const b = typeof border === "number" ? border / 72 : NaN;
     const rotation: 0 | 90 = rotated ? 90 : 0;
-    const r = { name, rotation, x: (g.Transform?.E ?? 0) / 72 - b - (rotated ? h : 0),
+    const r = { graphicId: g.GraphicId || "", name, rotation, x: (g.Transform?.E ?? 0) / 72 - b - (rotated ? h : 0),
       y: (g.Transform?.F ?? 0) / 72 - b, width: (rotated ? h : w) + 2 * b, height: (rotated ? w : h) + 2 * b };
     require(Object.values(r).filter(v => typeof v === "number").every(Number.isFinite) && r.x >= STICKERPIX.inset - epsilon && r.y >= STICKERPIX.inset - epsilon &&
       r.x + r.width <= STICKERPIX.width - STICKERPIX.inset + epsilon && r.y + r.height <= STICKERPIX.height - STICKERPIX.inset + epsilon,

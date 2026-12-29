@@ -3,7 +3,9 @@ import { isDeepStrictEqual } from "node:util";
 import { PNG } from "pngjs";
 import { resolveAuth } from "./auth.js";
 import { decodeCanvas, decodeImage, encodeCanvas, processCutPaths } from "./native.js";
-import type { Canvas, CanvasPage, CricutAuth, ImageBody, ImageUpload, Project, SavedCanvas } from "./types.js";
+import { validateStickerPix } from "./stickerpix.js";
+import { renderStickerPix, stickerCacheLayers, stickerImageLayer, type StickerPixArtwork } from "./preview.js";
+import type { Canvas, CanvasPage, CricutAuth, ImageBody, ImageUpload, NativeRecord, Project, SavedCanvas } from "./types.js";
 
 export const CRICUT_API_URL = "https://apis.cricut.com";
 export const CANVAS_MEDIA_TYPE = "application/vnd.cricut.canvas-v5+protobuf";
@@ -141,6 +143,54 @@ export class CricutCloudClient {
     return new Uint8Array(await response.arrayBuffer());
   }
   async getImage(imageId: number, imageUuid: string): Promise<ImageBody> { return decodeImage(await this.getImageBytes(imageId, imageUuid)); }
+
+  /** Download the print bitmap referenced by a native upload. Never send auth to its CDN. */
+  async getImageFill(imageId: number, imageUuid: string, fileName: string): Promise<Uint8Array> {
+    const result = await (await this.request(`/canvas/v5/images/${segment(imageId)}/${segment(imageUuid)}/layerfillUrl/${segment(fileName)}`)).json();
+    let url: URL;
+    try { url = new URL(result.layerFillUrl); } catch { throw new Error("Cricut returned no valid print bitmap URL"); }
+    assert(url.protocol === "https:" && (url.hostname === "cricut.com" || url.hostname.endsWith(".cricut.com")) &&
+      !url.username && !url.password && !url.port, "Print bitmap URL must use the Cricut HTTPS CDN");
+    let response: Response;
+    try { response = await this.fetcher(url, { signal: AbortSignal.timeout(this.timeoutMs), redirect: "error" }); }
+    catch { throw new Error("Cricut print bitmap download failed or timed out"); }
+    assert(response.ok, `Cricut print bitmap download: HTTP ${response.status}`);
+    const blob = await response.blob();
+    assert(blob.type.split(";")[0] === "image/png", "Expected a PNG print bitmap");
+    await validateImage(blob);
+    return new Uint8Array(await blob.arrayBuffer());
+  }
+
+  /** Read-only proof of native artwork and cut correspondence, without opening the app. */
+  async previewStickerPix(canvas: Canvas) {
+    const geometry = validateStickerPix(canvas);
+    assert(geometry.ok, geometry.errors.join("; "));
+    const entries: StickerPixArtwork[] = [], encoded: string[] = [];
+    const slots: { entry: StickerPixArtwork; key: "cutPath" | "cachedBorderPath" | "cachedPrintPath" }[] = [];
+    const add = (entry: StickerPixArtwork, key: typeof slots[number]["key"], data: unknown) => {
+      assert(typeof data === "string" || data instanceof Uint8Array, "Missing native cut path");
+      encoded.push(typeof data === "string" ? data : Buffer.from(data).toString("base64"));
+      slots.push({ entry, key });
+    };
+    for (const g of canvas.CanvasRootGraphic!.GraphicContainer!.Children!) {
+      const layer = stickerImageLayer(g), fill = layer.LayerFill!.FillBitmap!;
+      const source = layer.LayerImageDetails?.find(s => s.ImageSourceUuid === fill.ImageSourceUuid);
+      const fileName = (fill.PrintMetaData as NativeRecord)?.FileName;
+      assert(source && Number.isSafeInteger(source.ImageSourceId) && typeof source.ImageSourceUuid === "string" && typeof fileName === "string",
+        `${g.DisplayName}: missing native print bitmap reference`);
+      const entry: StickerPixArtwork = { graphicId: g.GraphicId!,
+        png: await this.getImageFill(source.ImageSourceId!, source.ImageSourceUuid, fileName), cutPath: "" };
+      entries.push(entry); add(entry, "cutPath", layer.LayerData);
+      const cache = stickerCacheLayers(g, layer);
+      if (!cache) continue;
+      const { border, print } = cache;
+      add(entry, "cachedBorderPath", border.LayerGraphic!.LayerData);
+      add(entry, "cachedPrintPath", print.LayerGraphic!.LayerData);
+    }
+    const decoded = await this.cutPaths(encoded, "parse");
+    slots.forEach((slot, i) => { slot.entry[slot.key] = decoded[i]; });
+    return renderStickerPix(canvas, entries);
+  }
   async getProjectId(legacyCanvasId: number): Promise<string> {
     assert(Number.isSafeInteger(legacyCanvasId) && legacyCanvasId > 0, "A positive legacy canvas ID is required");
     const result = await (await this.request(`/projects/Projects/canvasId/${segment(legacyCanvasId)}/projectId`)).json() as { id: string };

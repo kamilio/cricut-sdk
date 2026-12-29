@@ -18,9 +18,15 @@ Requires Node 22 or later.
 ```sh
 npm ci
 npm test
-npm link
+npm pack
+npm install --global ./kamils-jamco-cricut-sdk-0.2.0.tgz
+rm ./kamils-jamco-cricut-sdk-0.2.0.tgz
 cricut --help
 ```
+
+The installed CLI has its own dependencies and remains usable when this checkout's
+`node_modules` is removed. To consume the SDK, install the same tarball in your
+application without `--global`.
 
 ## Sign in
 
@@ -79,6 +85,7 @@ cricut images delete --id=-123 --uuid IMAGE_UUID
 cricut projects identify LEGACY_NUMERIC_CANVAS_ID --output json
 cricut projects get PROJECT_ID --output json
 cricut projects link PROJECT_ID --output json
+cricut projects delete PROJECT_ID
 cricut api map --output json
 cricut api schema CanvasBody --output json
 ```
@@ -88,9 +95,10 @@ or absent. Negative uploaded image IDs are valid. Canvas UUIDs, legacy numeric
 canvas IDs and project IDs are different identifiers.
 
 Create writes a new cloud canvas. Update replaces only the specified canvas.
-Delete removes a canvas or uploaded image. Image deletion removes the library
-entry and then requests native-file deletion. Cricut retains inactive project
-records and can continue serving cached image bytes after deletion. The SDK cannot
+`canvases delete` removes canvas data but can leave the project card in My Stuff.
+Use `projects delete` with the project ID to remove that record, as Design Space
+does. Image deletion removes the library entry and then requests native-file
+deletion. Cricut can continue serving cached image bytes after deletion. The SDK cannot
 promise physical erasure from Cricut's servers. Existing projects can still refer
 to a removed image, so delete only uploads you intend to remove.
 
@@ -132,10 +140,34 @@ const saved = await client.createCanvas(createCanvas('Cards', [graphic]))
 ```
 
 Placement dimensions and positions are inches. Native transform translations are
-points at 72 per inch. `placeImage` accepts one untransformed uploaded raster layer,
+points at 72 per inch. Width and height scale Cricut's native cut bounds. Positions
+translate the native origin, so transparent margins can offset visible artwork
+from that origin. Source PNG pixels are not cropped or rewritten. `placeImage` accepts one untransformed uploaded raster layer,
 assigns fresh graphic identities and preserves its source bytes. It rejects
 nonfinite dimensions and existing transforms instead of silently changing artwork.
 Use the native graphic model directly for already transformed or multilayer work.
+
+PNG uploads use Cricut's default alpha tracing for sticker outlines, disconnected
+shapes and transparent holes. An opaque white center prints white and does not
+become a cutout. The print-only upload option produces rectangular cut paths and
+is deliberately not used. Corrupt PNGs, invalid checksums, missing pixel data,
+fully transparent uploads and images above 64 million pixels are rejected before
+upload. Tracing is approximate, so inspect small details and faint alpha in
+Design Space before cutting.
+
+For a sheet whose relative positions must stay together, attach its graphics:
+
+```ts
+import { graphicGroup } from '@kamils-jamco/cricut-sdk/native'
+
+const sheet = graphicGroup('Stickers', [graphic])
+delete sheet.GraphicContainer!.GraphicGroup
+sheet.GraphicContainer!.AttachedGraphic = {}
+const stickers = await client.createCanvas(createCanvas('Sticker sheet', [sheet]))
+```
+
+A regular group does not preserve positions during mat preparation. Attachment
+does not flatten the artwork or remove the individual cut paths.
 
 ## Native file integrity
 
@@ -193,3 +225,11 @@ The live audit downloaded 110 owned canvases and preserved 1,126 unknown fields,
 inspected downloaded previews, and exercised upload, create, read, update, verify,
 preview and deletion using disposable data. Live artifacts are not test fixtures
 and are purged after inspection.
+
+Sticker verification also decoded actual cloud cut paths for a transparent ring,
+an opaque-center circle and separated shapes with a hole: 2, 1 and 4 contours,
+respectively. Rasterized path overlap with source alpha exceeded 98.5% for each
+fixture, and cut bounds were within one source pixel of the alpha bounds. The
+attached sheet loaded in Design Space 10.16.114 and reached A4 Print Then Cut
+preparation and print setup. No physical Cricut was connected, so sensor alignment,
+cut pressure, kiss-cut depth and backing integrity remain hardware checks.

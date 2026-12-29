@@ -7,6 +7,7 @@ async function paginate() {
 }
 const canvas: Promise<Canvas> = new CricutCloudClient().getCanvas('canvas-id');
 const link: Promise<{ url: string }> = sdk.projects.link({ id: 'project-id' });
+const deleted: Promise<{ projectId: string; deleted: boolean }> = sdk.projects.delete({ id: 'project-id' });
 const paths: Promise<string[] | { output: string }> = sdk.paths.encrypt({ file: 'paths.json' });
 const encoded: Promise<{ output: string }> = sdk.native.encode({ file: 'canvas.json', destination: 'canvas.pb' });
 // @ts-expect-error An image ID must be numeric.

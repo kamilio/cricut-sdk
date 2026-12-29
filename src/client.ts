@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { isDeepStrictEqual } from "node:util";
+import { PNG } from "pngjs";
 import { resolveAuth } from "./auth.js";
 import { decodeCanvas, decodeImage, encodeCanvas, processCutPaths } from "./native.js";
 import type { Canvas, CanvasPage, CricutAuth, ImageBody, ImageUpload, Project, SavedCanvas } from "./types.js";
@@ -114,10 +115,12 @@ export class CricutCloudClient {
   async uploadImage(image: Blob, name: string): Promise<ImageUpload> {
     assert(image.type === "image/png", "Use a transparent PNG for Print Then Cut uploads");
     assert(typeof name === "string" && name.trim(), "Image name is required");
-    await validateImage(image);
+    const pixels = await validateImage(image);
+    assert(pixels?.data.some((alpha, index) => index % 4 === 3 && alpha > 0), "A sticker image must contain visible pixels; the PNG is fully transparent");
     const form = new FormData();
     form.append("image", image, name);
-    return (await this.request("/imagegenerator/v3/uploads/images?trace_option=print", { method: "POST", body: form })).json();
+    // The default traces alpha boundaries. trace_option=print produces a rectangular cut path.
+    return (await this.request("/imagegenerator/v3/uploads/images", { method: "POST", body: form })).json();
   }
   async deleteImage(imageId: number, imageUuid: string): Promise<void> {
     assert(Number.isSafeInteger(imageId) && imageId < 0, "An uploaded image has a negative image ID");
@@ -148,17 +151,26 @@ export class CricutCloudClient {
     assert(projects.length, "Project was not returned by Cricut");
     return projects[0];
   }
+  async deleteProject(projectId: string): Promise<void> {
+    const response = await this.request(`/projects/Projects/${segment(projectId)}`, { method: "DELETE" });
+    await response.body?.cancel();
+  }
 }
 
 export function projectUrl(projectId: string): string { return `https://design.cricut.com/landing/project-detail/${segment(projectId)}`; }
 
 
-async function validateImage(image: Blob): Promise<void> {
+async function validateImage(image: Blob): Promise<PNG | undefined> {
   const header = Buffer.from(await image.slice(0, 24).arrayBuffer());
   if (image.type === "image/png") {
     assert(image.size >= 33 && header.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) &&
       header.toString("ascii", 12, 16) === "IHDR" && header.readUInt32BE(16) > 0 && header.readUInt32BE(20) > 0,
       "The file is not a PNG with valid dimensions");
+    // Bound the decoder's RGBA allocation before processing compressed image data.
+    assert(header.readUInt32BE(16) * header.readUInt32BE(20) <= 64_000_000,
+      "PNG images must contain at most 64 million pixels");
+    try { return PNG.sync.read(Buffer.from(await image.arrayBuffer())); }
+    catch { throw new Error("The file is not a PNG with valid pixel data and checksums"); }
   } else {
     assert(image.size >= 4 && header[0] === 255 && header[1] === 216 && header[2] === 255, "The file is not a JPEG");
   }

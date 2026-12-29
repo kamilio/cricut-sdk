@@ -15,7 +15,7 @@ const image = { ImageRootGraphic: graphicGroup("Image", [{
   GraphicId: "source-layer", Visible: true, Transform: { A: 1, D: 1 }, NativeSize: { Width: 1000, Height: 1000 },
   LayerGraphic: { LayerOutputType: 3, LayerNativeSize: { Width: 1000, Height: 1000 }, LayerData: new Uint8Array([4, 9, 20]), LayerImageDetails: [{ ImageSourceId: -12, ImageSourceUuid: "image-uuid" }], LayerFill: { FillBitmap: { FillBitmapType: 2 } } }
 }]) };
-const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a2ioAAAAASUVORK5CYII=", "base64");
+const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4////fwAJ+wP9KobjigAAAABJRU5ErkJggg==", "base64");
 const placed = () => placeImage(image, { name: "Card", width: 2.5, height: 2.5, x: 1, y: 2 }, auth.userUuid);
 const canvas = () => createCanvas("Memory", [graphicGroup("Fronts", [placed()]), graphicGroup("Backs", [placed()], false)]);
 const json = value => new Response(JSON.stringify(value), { headers: { "Content-Type": "application/json" } });
@@ -65,6 +65,7 @@ test("updates target the given ID and PNG upload preserves exact bytes", async (
   const requests = [], client = new CricutCloudClient({ getAuth: () => auth, fetch: async (url, init) => {
     requests.push({ url: String(url), init });
     if (init.body instanceof FormData) {
+      assert.equal(String(url), "https://apis.cricut.com/imagegenerator/v3/uploads/images");
       const file = init.body.get("image");
       assert.equal(file.name, "round.png");
       assert.deepEqual(Buffer.from(await file.arrayBuffer()), png);
@@ -79,6 +80,17 @@ test("updates target the given ID and PNG upload preserves exact bytes", async (
   assert.equal((await client.uploadImage(new Blob([png], { type: "image/png" }), "round.png")).image_id, -12);
   await client.setPreview("only-this-canvas", new Blob([png], { type: "image/png" }));
   assert.equal(requests[2].init.headers.get("Content-Type"), "image/png");
+});
+
+test("project deletion targets only the requested project and propagates failures", async () => {
+  const calls = [];
+  const sdk = createCricutSDK({ getAuth: () => auth, fetch: async (url, init) => {
+    calls.push({ url: String(url), method: init.method });
+    return new Response(null, { status: calls.length === 1 ? 204 : 403 });
+  } });
+  assert.deepEqual(await sdk.projects.delete({ id: 'project/one' }), { projectId: 'project/one', deleted: true });
+  assert.deepEqual(calls, [{ url: 'https://apis.cricut.com/projects/Projects/project%2Fone', method: 'DELETE' }]);
+  await assert.rejects(sdk.projects.delete({ id: 'another' }), error => error instanceof CricutHttpError && error.status === 403);
 });
 
 test("read operations encode identifiers and retain negative image IDs", async () => {
@@ -241,6 +253,70 @@ test("native downloads reject HTML and mislabeled images before returning data",
   await assert.rejects(client.uploadImage(new Blob(["not-png"], { type: "image/png" }), "bad"), /not a PNG/);
   await assert.rejects(client.setPreview("canvas", new Blob(["not-jpeg"], { type: "image/jpeg" })), /not a JPEG/);
   assert.equal(requests, 2);
+});
+
+test("sticker uploads reject corrupt, truncated, empty and oversized PNGs before any cloud write", async () => {
+  let requests = 0;
+  const client = new CricutCloudClient({ getAuth: () => auth, fetch: async () => { requests++; return json({}); } });
+  const corrupt = Buffer.from(png); corrupt[corrupt.indexOf('IDAT') + 4] ^= 1;
+  const oversized = Buffer.from(png); oversized.writeUInt32BE(100000, 16); oversized.writeUInt32BE(100000, 20);
+  const empty = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGBgAAAABQABpfZFQAAAAABJRU5ErkJggg==', 'base64');
+  await assert.rejects(client.uploadImage(new Blob([empty], { type: 'image/png' }), 'empty.png'), /fully transparent/);
+  await assert.rejects(client.uploadImage(new Blob([oversized], { type: 'image/png' }), 'large.png'), /64 million/);
+  for (const bytes of [png.subarray(0, 33), png.subarray(0, png.length - 12), corrupt]) {
+    await assert.rejects(client.uploadImage(new Blob([bytes], { type: 'image/png' }), 'sticker.png'));
+  }
+  await assert.rejects(client.setPreview('canvas', new Blob([corrupt], { type: 'image/png' })));
+  assert.equal(requests, 0);
+});
+
+test("sticker PNG validation retains faint alpha and grayscale pixels without changing uploaded bytes", async () => {
+  // Pillow fixtures: alpha=1, grayscale, grayscale+alpha, palette alpha, RGB color key and 16-bit gray.
+  const samples = [png, ...[
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGBgBAAABgACpSjotQAAAABJRU5ErkJggg==',
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNoAAAAggCBd81ytgAAAABJRU5ErkJggg==',
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGMIaAAAASMA0Y5uPFsAAAAASUVORK5CYII=',
+    'iVBORw0KGgoAAAANSUhEUgAAAAIAAAABAQMAAADO7O3JAAAABlBMVEX/AAAA/wDSh+9xAAAAAXRSTlMAQObYZgAAAApJREFUeJxjcAAAAEIAQSk39O8AAAAASUVORK5CYII=',
+    'iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAABnRSTlMAAAAAAABupgeRAAAAD0lEQVR4nGNgYGD4z8AAAAMEAQBsRbQRAAAAAElFTkSuQmCC',
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABEAAAAABq7kcWAAAAC0lEQVR4nGNoYAAAAQMAgT5MxZMAAAAASUVORK5CYII=',
+  ].map(value => Buffer.from(value, 'base64'))];
+  for (const bytes of samples) {
+    const client = new CricutCloudClient({ getAuth: () => auth, fetch: async (_url, init) => {
+      assert.deepEqual(Buffer.from(await init.body.get('image').arrayBuffer()), bytes);
+      return json({ image_id: -12, image_uuid: 'image' });
+    } });
+    assert.equal((await client.uploadImage(new Blob([bytes], { type: 'image/png' }), 'sticker.png')).image_id, -12);
+  }
+});
+
+test("a sticker sheet preserves print mode, non-square dimensions, holes and attached positions", () => {
+  const original = structuredClone(image);
+  const layer = original.ImageRootGraphic.GraphicContainer.Children[0].LayerGraphic;
+  layer.LayerNativeSize = { Width: 900, Height: 600 };
+  layer.LayerContourDetails = { ContourCount: 4, ContourClosedCount: 4, ContourActiveFlags: [15] };
+  const before = encodeNative('ImageBody', original);
+  const a = placeImage(original, { name: 'First sticker', width: 3, height: 2, x: 0.5, y: 1 }, auth.userUuid);
+  const b = placeImage(original, { name: 'Second sticker', width: 1.5, height: 1, x: 4, y: 1 }, auth.userUuid);
+  const sheet = graphicGroup('Attached stickers', [a, b]);
+  delete sheet.GraphicContainer.GraphicGroup;
+  sheet.GraphicContainer.AttachedGraphic = {};
+  const decoded = decodeCanvas(encodeCanvas(createCanvas('Sticker sheet', [sheet])));
+  const attached = decoded.CanvasRootGraphic.GraphicContainer.Children[0];
+  assert.ok(attached.GraphicContainer.AttachedGraphic);
+  const [first, second] = attached.GraphicContainer.Children;
+  assert.equal(first.Transform.A * 900, 3 * 72);
+  assert.equal(first.Transform.D * 600, 2 * 72);
+  assert.equal(second.Transform.E - first.Transform.E, 3.5 * 72);
+  assert.equal(second.Transform.F, first.Transform.F);
+  for (const graphic of [first, second]) {
+    const actual = graphic.GraphicContainer.Children[0].LayerGraphic;
+    assert.equal(actual.LayerOutputType, 3);
+    assert.deepEqual(actual.LayerContourDetails.ContourActiveFlags, [15]);
+    assert.deepEqual(Buffer.from(actual.LayerData, 'base64'), Buffer.from(layer.LayerData));
+  }
+  assert.notEqual(first.GraphicId, second.GraphicId);
+  assert.notEqual(first.GraphicContainer.Children[0].GraphicId, second.GraphicContainer.Children[0].GraphicId);
+  assert.deepEqual(encodeNative('ImageBody', original), before);
 });
 
 test("local session persistence is private and malformed sessions fail without exposing contents", async t => {

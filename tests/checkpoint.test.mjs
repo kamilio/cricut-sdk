@@ -46,8 +46,14 @@ test('encrypted shutdown checkpoint restores files, directories, links and shell
     await saveCheckpoint(original, filename, key);
     const old = new Date(Date.now() - 31 * 86400000);
     await utimes(filename, old, old);
-    assert.equal(await loadCheckpoint(restored, filename, key), false);
-    await assert.rejects(readFile(filename), { code: 'ENOENT' });
+    const older = new Workspace(new CricutCloudClient());
+    try {
+      assert.equal(await loadCheckpoint(older, filename, key), true);
+      assert.equal(new TextDecoder().decode(await older.read('/art/note')), 'secret-artwork');
+      assert.deepEqual(await older.read('/large.bin'), new Uint8Array(largeFile));
+      assert.equal((await older.exec('artwork')).stdout, 'private');
+      assert.ok((await readFile(filename)).length > 0);
+    } finally { await older.dispose(); }
   } finally { await original.dispose(); await restored?.dispose(); await rm(directory, { recursive: true, force: true }); }
 });
 

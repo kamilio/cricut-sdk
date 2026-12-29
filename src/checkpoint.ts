@@ -4,7 +4,6 @@ import { dirname } from "node:path";
 import type { Workspace } from "./workspace.js";
 
 const magic = Buffer.from("CRICUT01");
-const lifetime = 30 * 24 * 60 * 60_000;
 
 export async function saveCheckpoint(workspace: Workspace, filename: string, masterKey: Uint8Array): Promise<void> {
   const key = Buffer.from(hkdfSync("sha256", masterKey, "cricut-workspace-v1", "archive", 32));
@@ -32,7 +31,6 @@ export async function loadCheckpoint(workspace: Workspace, filename: string, mas
   let archive: Buffer;
   try {
     const metadata = await file.stat();
-    if (metadata.mtimeMs + lifetime <= Date.now()) { await rm(filename); return false; }
     try {
       const header = Buffer.alloc(20);
       const tag = Buffer.alloc(16);

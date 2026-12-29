@@ -512,7 +512,7 @@ and remain usable across HTTP reconnects and process restarts. They do not depen
 on MCP transport sessions or assume one transport session per ChatGPT conversation.
 On SIGTERM or SIGINT the server drains requests, saves each workspace as an
 AES-256-GCM encrypted ZIP, and exits. A session restores its ZIP when first used
-after startup. The checkpoint expires after 30 days. There is no per-operation
+after startup. Checkpoints do not expire. There is no per-operation
 checkpoint. Crashes and forced termination can lose changes since the last save.
 Use separate sessions for unrelated work and save finished projects to Cricut.
 OAuth records and renewable Cricut credentials

@@ -7,7 +7,7 @@ import { dilateMask, rotateMask } from '../dist/preview.js';
 
 function fixture(paths, width = 2.9, height = 3.4, keepUpright = true) {
   const images = paths.map((path, i) => ({
-    png: new Resvg(`<svg xmlns="http://www.w3.org/2000/svg" width="290" height="340"><path d="${path}" fill="red"/></svg>`).render().asPng(),
+    png: new Resvg(`<svg xmlns="http://www.w3.org/2000/svg" width="290" height="340"><path d="${path}" fill="red"/></svg>`, { font: { loadSystemFonts: false } }).render().asPng(),
     image: { ImageRootGraphic: graphicGroup('source', [{ GraphicId: `image-${i}`, Transform: { A: 1, D: 1 }, Visible: true,
       LayerGraphic: { LayerOutputType: 3, LayerData: Buffer.from('encoded'), LayerNativeSize: { Width: 290, Height: 340 },
         LayerFill: { FillType: 2, FillRule: 1, FillBitmap: { ImageSourceUuid: `image-${i}`, PrintMetaData: { FileName: 'print.png', FillSize: { Width: 290, Height: 340 } } } } } }]) }

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { Workspace } from '../dist/workspace.js';
 import { CricutCloudClient } from '../dist/client.js';
 import { encodeNative, encodeCanvas, decodeCanvas, graphicGroup } from '../dist/native.js';
@@ -41,15 +42,27 @@ test('ImageMagick creates, resizes and identifies real PNG artwork entirely in m
 test('workspace files and output have no default application quotas', async () => {
   const workspace = new Workspace(new CricutCloudClient());
   try {
-    const written = await workspace.exec("printf '%300000s' x > /large.txt && wc -c < /large.txt");
+    const written = await workspace.exec("printf '%1000001s' x > /large.txt && wc -c < /large.txt");
     assert.equal(written.exitCode, 0, written.stderr);
-    assert.equal(written.stdout.trim(), '300000');
-    const output = await workspace.exec("printf '%300000s' x");
+    assert.equal(written.stdout.trim(), '1000001');
+    const output = await workspace.exec("printf '%1000001s' x");
     assert.equal(output.exitCode, 0, output.stderr);
-    assert.equal(output.stdout.length, 300000);
+    assert.equal(output.stdout.length, 1000001);
     await workspace.write('/large.bin', new Uint8Array(21 * 1024 * 1024));
     assert.equal((await workspace.read('/large.bin')).length, 21 * 1024 * 1024);
     assert.equal((await workspace.exec('echo recovered')).stdout, 'recovered\n');
+  } finally { await workspace.dispose(); }
+});
+
+test('installed SVG tools accept artwork beyond their former input quota', async () => {
+  const workspace = new Workspace(new CricutCloudClient());
+  try {
+    const source = '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><!--' + 'x'.repeat(4 * 1024 * 1024) + '--><rect width="32" height="32" fill="red"/></svg>';
+    await workspace.write('/large.svg', new TextEncoder().encode(source));
+    const result = await workspace.exec('rsvg-convert /large.svg -o /direct.png && svgo /large.svg -o /clean.svg && rsvg-convert /clean.svg -o /clean.png && identify -format "%wx%h" /clean.png');
+    assert.equal(result.exitCode, 0, result.stderr);
+    assert.equal(result.stdout.endsWith('32x32'), true);
+    assert.deepEqual((await workspace.read('/direct.png')).slice(0, 8), Uint8Array.of(137,80,78,71,13,10,26,10));
   } finally { await workspace.dispose(); }
 });
 
@@ -117,8 +130,8 @@ test('iterated artwork uploads and saves a verified Cricut project through works
   } finally { await workspace.dispose(); }
 });
 
-test('workspace releases completed reads and disposes command workers', () => {
-  const result = spawnSync(process.execPath, ['--expose-gc', '--input-type=module', '-e', `
+test('workspace releases completed reads and disposes command workers', async () => {
+  const child = spawn(process.execPath, ['--expose-gc', '--input-type=module', '-e', `
     import assert from 'node:assert/strict';
     import { Workspace } from './dist/workspace.js';
     import { CricutCloudClient } from './dist/client.js';
@@ -137,10 +150,26 @@ test('workspace releases completed reads and disposes command workers', () => {
       }
       await assert.rejects(workspace.read('/missing'));
       assert.equal((await workspace.exec('echo recovered')).stdout, 'recovered\\n');
-    } finally { await workspace.dispose(); }
+    } finally {
+      process.send('disposing');
+      process.disconnect();
+      await workspace.dispose();
+    }
     await assert.rejects(workspace.exec('echo closed'), /closed/);
     await assert.rejects(workspace.read('/data'), /closed/);
-  `], { cwd: new URL('..', import.meta.url), encoding: 'utf8', timeout: 30_000 });
-  assert.ifError(result.error);
-  assert.equal(result.status, 0, result.stderr);
+  `], { cwd: new URL('..', import.meta.url), stdio: ['ignore', 'ignore', 'pipe', 'ipc'] });
+  let stderr = '';
+  child.stderr.on('data', chunk => { stderr += chunk; });
+  const exited = once(child, 'exit');
+  const disposing = once(child, 'message');
+  await Promise.race([
+    disposing,
+    exited.then(([code, signal]) => { throw new Error(`Child exited before disposal (${code}, ${signal}): ${stderr}`); }),
+  ]);
+  // Bound disposal and process exit, without timing module loading or commands.
+  const timer = setTimeout(() => child.kill('SIGKILL'), 30_000);
+  try {
+    const [code, signal] = await exited;
+    assert.equal(code, 0, `Child failed to retire (${signal}): ${stderr}`);
+  } finally { clearTimeout(timer); }
 });

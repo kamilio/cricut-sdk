@@ -7,7 +7,7 @@ import { CricutCloudClient, createStickerPixSheets, graphicGroup, renderStickerP
 
 const rect = "M 20 20 L 180 20 L 180 280 L 20 280 Z";
 function fixture(path = rect, count = 1, opacity = 1) {
-  const png = new Resvg(`<svg xmlns="http://www.w3.org/2000/svg" width="200" height="300"><path d="${path}" fill="red" opacity="${opacity}" fill-rule="evenodd"/></svg>`).render().asPng();
+  const png = new Resvg(`<svg xmlns="http://www.w3.org/2000/svg" width="200" height="300"><path d="${path}" fill="red" opacity="${opacity}" fill-rule="evenodd"/></svg>`, { font: { loadSystemFonts: false } }).render().asPng();
   const image = { ImageRootGraphic: graphicGroup("image", [{ GraphicId: "source", Transform: { A: 1, D: 1 }, Visible: true,
     LayerGraphic: { LayerOutputType: 3, LayerData: Buffer.from("encrypted"), LayerNativeSize: { Width: 200, Height: 300 },
       LayerImageDetails: [{ ImageSourceId: -123, ImageSourceUuid: "image-uuid" }],
@@ -158,7 +158,7 @@ test("preflight rejects incompatible intents, appearance and duplicate graphic i
 
 test("preflight checks actual PNG resolution rather than trusting claimed dimensions", () => {
   const f = fixture('M 0 0 L 200 0 L 200 300 L 0 300 Z');
-  f.artwork[0].png = new Resvg('<svg xmlns="http://www.w3.org/2000/svg" width="20" height="30"><rect width="20" height="30" fill="red"/></svg>').render().asPng();
+  f.artwork[0].png = new Resvg('<svg xmlns="http://www.w3.org/2000/svg" width="20" height="30"><rect width="20" height="30" fill="red"/></svg>', { font: { loadSystemFonts: false } }).render().asPng();
   const report = renderStickerPix(f.canvas, f.artwork).report;
   assert.equal(report.ok, false);
   assert.match(report.errors.join(), /dimensions differ/);

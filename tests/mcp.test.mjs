@@ -88,6 +88,9 @@ test('private OAuth protects separate workspace sessions, restores both on resta
     assert.deepEqual([...Buffer.from(preview.data, 'base64').subarray(0, 8)], [137,80,78,71,13,10,26,10]);
     const env = await call('exec', { command: 'env' });
     assert.equal(JSON.stringify(env).includes('never-expose-this-token'), false);
+    const large = await call('exec', { command: "printf '%600000s' x; printf '%600000s' x" });
+    assert.notEqual(large.result?.isError, true, JSON.stringify(large.error));
+    assert.equal(JSON.parse(large.result.content[0].text).stdout.length, 1200000);
     await server.close();
     server = await startServer();
     endpoint = new URL(server.handle.url);

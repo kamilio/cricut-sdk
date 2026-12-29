@@ -319,6 +319,24 @@ test("a sticker sheet preserves print mode, non-square dimensions, holes and att
   assert.deepEqual(encodeNative('ImageBody', original), before);
 });
 
+test("placement preserves the upload's bitmap coordinate system when cut and print sizes differ", () => {
+  const source = structuredClone(image);
+  const layer = source.ImageRootGraphic.GraphicContainer.Children[0].LayerGraphic;
+  layer.LayerNativeSize = { Width: 900, Height: 600 };
+  const bitmap = layer.LayerFill.FillBitmap;
+  bitmap.PrintMetaData = { FileName: 'path.print.png', FillSize: { Width: 1200, Height: 1000 } };
+  bitmap.FillBitmapToLayerNativeSize = null;
+  bitmap.FillBitmapAdjustment = { A: 1, B: 0, C: 0, D: 1, E: -30, F: -50 };
+  const place = () => placeImage(source, { name: 'Sticker', width: 3, height: 2 }, auth.userUuid)
+    .GraphicContainer.Children[0].LayerGraphic.LayerFill.FillBitmap;
+  const actual = place();
+  assert.equal(actual.FillBitmapToLayerNativeSize, null);
+  assert.deepEqual(actual.PrintMetaData, bitmap.PrintMetaData);
+  assert.deepEqual(actual.FillBitmapAdjustment, bitmap.FillBitmapAdjustment);
+  bitmap.FillBitmapToLayerNativeSize = { Width: 1200, Height: 1000 };
+  assert.deepEqual(place().FillBitmapToLayerNativeSize, bitmap.FillBitmapToLayerNativeSize);
+});
+
 test("local session persistence is private and malformed sessions fail without exposing contents", async t => {
   const directory = await mkdtemp(join(process.cwd(), ".cricut-test-session-test-"));
   t.after(() => rm(directory, { recursive: true, force: true }));

@@ -169,6 +169,12 @@ const stickers = await client.createCanvas(createCanvas('Sticker sheet', [sheet]
 A regular group does not preserve positions during mat preparation. Attachment
 does not flatten the artwork or remove the individual cut paths.
 
+Print Then Cut uploads do not add Cricut's Create Sticker border, kiss-cut or
+die-cut settings. Configure those in Design Space when needed. Existing native
+`StickerizedGraphic` settings and their cached cut layers survive canvas round
+trips. Bitmap offsets and any explicit bitmap-size mapping are preserved during
+placement; absent mappings stay absent, matching saved Design Space projects.
+
 ## Native file integrity
 
 The bundled schema comes from Design Space 9.83.76. Cloud operations and the path
@@ -233,3 +239,9 @@ fixture, and cut bounds were within one source pixel of the alpha bounds. The
 attached sheet loaded in Design Space 10.16.114 and reached A4 Print Then Cut
 preparation and print setup. No physical Cricut was connected, so sensor alignment,
 cut pressure, kiss-cut depth and backing integrity remain hardware checks.
+
+A separate comparison read 23 saved projects, including 20 with Print Then Cut
+artwork (825 source layers). All decoded native fields survived round trips,
+including Create Sticker borders, cut modes and cached paths. Two reference
+images with differing print/cut bounds and bitmap offsets were compared with SDK
+placement: decoded cut paths, bitmap metadata and physical scale matched.

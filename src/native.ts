@@ -179,7 +179,6 @@ export function placeImage(image: ImageBody, placement: Placement, userUuid: str
       layer.OriginalOutputType = layer.LayerOutputType;
       if (layer.LayerFill?.FillBitmap) {
         layer.LayerFill.FillBitmap.FillBitmapAdjustment ||= identity();
-        layer.LayerFill.FillBitmap.FillBitmapToLayerNativeSize ||= layer.LayerNativeSize;
       }
       for (const source of layer.LayerImageDetails || []) { source.ImageSourceName = placement.name; source.UserUuid = userUuid; }
     }

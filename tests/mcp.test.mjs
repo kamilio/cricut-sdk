@@ -8,7 +8,36 @@ import { SQLiteHostedOAuthStorage } from 'toolcraft/http/sqlite';
 import { OWNER_RECORD } from '../dist/server.js';
 
 async function startServer() {
-  const child = spawn(process.execPath, ['--input-type=module', '-e', "import { startServer } from './dist/server.js'; const server = await startServer(); process.send({ url: server.handle.url }); process.disconnect();"], { stdio: ['ignore', 'ignore', 'pipe', 'ipc'] });
+  const child = spawn(process.execPath, ['--input-type=module', '-e', `
+    import assert from 'node:assert/strict';
+    import { startServer } from './dist/server.js';
+    let refreshes = 0;
+    globalThis.fetch = async (input, init) => {
+      const url = new URL(input);
+      if (url.href === 'https://files.oaiusercontent.com/art.svg?signature=fixture') {
+        assert.equal(init.headers, undefined);
+        assert.equal(init.redirect, 'error');
+        return new Response('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="blue"/></svg>');
+      }
+      if (url.href === 'https://auth.cricut.com/oauth/token') {
+        assert.equal(init.method, 'POST');
+        assert.equal(init.redirect, 'error');
+        assert.deepEqual(JSON.parse(init.body), { grant_type: 'refresh_token', client_id: 'fixture-client', refresh_token: 'fixture-refresh' });
+        assert.equal(++refreshes, 1);
+        const claims = { exp: Math.floor(Date.now() / 1000) + 3600, 'https://apis.cricut.com/claims/cricut-user-guid': 'owner' };
+        return Response.json({ access_token: 'e30.' + Buffer.from(JSON.stringify(claims)).toString('base64url') + '.fixture', refresh_token: 'fixture-rotated' });
+      }
+      if (url.href === 'https://apis.cricut.com/canvas/v5/canvases') {
+        assert.match(init.headers.get('Authorization'), /^Bearer e30\\./);
+        assert.equal(init.redirect, 'error');
+        return Response.json({ canvases: [], refreshes });
+      }
+      throw new Error('Unexpected upstream request in local MCP fixture');
+    };
+    const server = await startServer();
+    process.send({ url: server.handle.url });
+    process.disconnect();
+  `], { stdio: ['ignore', 'ignore', 'pipe', 'ipc'] });
   let stderr = '';
   child.stderr.on('data', chunk => { stderr += chunk; });
   const exited = once(child, 'exit');
@@ -21,7 +50,7 @@ async function startServer() {
   })() };
 }
 
-test('private OAuth protects separate workspace sessions, restores both on restart and returns inline previews', async () => {
+test('private OAuth imports artwork, renews stored credentials and restores isolated sessions on restart', async () => {
   const directory = await mkdtemp('.cricut-test-mcp-');
   const key = randomBytes(32);
   const connectionKey = randomBytes(32).toString('base64url');
@@ -30,7 +59,7 @@ test('private OAuth protects separate workspace sessions, restores both on resta
   Object.assign(process.env, { PUBLIC_URL: resource, PORT: '0', DATA_DIR: directory,
     OAUTH_STORAGE_KEY: key.toString('base64'), CONNECTION_KEY_SHA256: createHash('sha256').update(connectionKey).digest('hex') });
   const storage = new SQLiteHostedOAuthStorage({ filename: `${directory}/oauth.sqlite`, key });
-  await storage.credentials.set(OWNER_RECORD, { accountId: 'owner', auth: { accessToken: 'never-expose-this-token', userUuid: 'owner', expiresAt: Date.now() + 3600000 } });
+  await storage.credentials.set(OWNER_RECORD, { accountId: 'owner', auth: { accessToken: 'never-expose-this-token', userUuid: 'owner', expiresAt: 1, refreshToken: 'fixture-refresh', clientId: 'fixture-client' } });
   storage.close();
   let server;
   try {
@@ -79,6 +108,25 @@ test('private OAuth protects separate workspace sessions, restores both on resta
     assert.notEqual(secondId, sessionId);
     assert.equal((await call('read', { path: '/note.txt' }, secondId)).result.content[0].text, 'separate workspace');
     assert.equal((await call('read', { path: '/note.txt' }, '../../oauth.sqlite')).result.isError, true);
+    const cloudCalls = await Promise.all([sessionId, secondId].map(id => call('exec', { command: 'cricut canvases list --output json' }, id)));
+    for (const response of cloudCalls) {
+      assert.notEqual(response.result.isError, true, JSON.stringify(response));
+      assert.deepEqual(JSON.parse(JSON.parse(response.result.content[0].text).stdout), { canvases: [], refreshes: 1 });
+    }
+    const attachment = { download_url: 'https://files.oaiusercontent.com/art.svg?signature=fixture', file_id: 'fixture-file', mime_type: 'image/svg+xml', file_name: 'art.svg' };
+    const imported = await call('import', { file: attachment, path: '/art.svg' }, null);
+    assert.notEqual(imported.result.isError, true, JSON.stringify(imported));
+    const importedSession = JSON.parse(imported.result.content[0].text).session_id;
+    assert.notEqual(importedSession, sessionId);
+    const originalArt = (await call('read', { path: '/art.svg' }, importedSession)).result.content[0].text;
+    assert.match(originalArt, /<svg/);
+    assert.equal((await call('import', { file: attachment, path: '/art.svg' }, importedSession)).result.isError, true);
+    assert.equal((await call('read', { path: '/art.svg' }, importedSession)).result.content[0].text, originalArt);
+    assert.equal((await call('read', { path: '/art.svg' })).result.isError, true);
+    assert.notEqual((await call('exec', { command: 'rsvg-convert /art.svg -o /imported.png' }, importedSession)).result.isError, true);
+    const importedPreview = (await call('read', { path: '/imported.png' }, importedSession)).result.content[0];
+    assert.equal(importedPreview.type, 'image');
+    assert.deepEqual([...Buffer.from(importedPreview.data, 'base64').subarray(0, 8)], [137,80,78,71,13,10,26,10]);
     await initialize();
     assert.equal((await call('read', { path: '/note.txt' })).result.content[0].text, 'memory survives reconnect');
     assert.notEqual((await call('exec', { command: 'magick -size 16x16 xc:red /preview.png' })).result.isError, true);
@@ -92,6 +140,13 @@ test('private OAuth protects separate workspace sessions, restores both on resta
     assert.notEqual(large.result?.isError, true, JSON.stringify(large.error));
     assert.equal(JSON.parse(large.result.content[0].text).stdout.length, 1200000);
     await server.close();
+    const persisted = new SQLiteHostedOAuthStorage({ filename: `${directory}/oauth.sqlite`, key });
+    try {
+      const owner = await persisted.credentials.get(OWNER_RECORD);
+      assert.equal(owner.accountId, 'owner');
+      assert.equal(owner.auth.refreshToken, 'fixture-rotated');
+      assert.ok(owner.auth.expiresAt > Date.now());
+    } finally { persisted.close(); }
     server = await startServer();
     endpoint = new URL(server.handle.url);
     endpoint.hostname = '127.0.0.1';
@@ -101,6 +156,10 @@ test('private OAuth protects separate workspace sessions, restores both on resta
     assert.ok(afterRestart.result, JSON.stringify(afterRestart));
     assert.equal(afterRestart.result.content[0].text, 'memory survives reconnect');
     assert.equal((await call('read', { path: '/note.txt' }, secondId)).result.content[0].text, 'separate workspace');
+    assert.deepEqual((await call('read', { path: '/imported.png' }, importedSession)).result.content[0], importedPreview);
+    const renewed = await call('exec', { command: 'cricut canvases list --output json' });
+    assert.notEqual(renewed.result.isError, true, JSON.stringify(renewed));
+    assert.deepEqual(JSON.parse(JSON.parse(renewed.result.content[0].text).stdout), { canvases: [], refreshes: 0 });
     const revoked = await fetch(`${base}/revoke`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ token: tokens.refresh_token, client_id: registration.client_id }) });
     assert.equal(revoked.status, 200);
     assert.equal((await rpc(tokens.access_token, 'tools/list')).status, 401);

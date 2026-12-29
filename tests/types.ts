@@ -10,6 +10,10 @@ const link: Promise<{ url: string }> = sdk.projects.link({ id: 'project-id' });
 const deleted: Promise<{ projectId: string; deleted: boolean }> = sdk.projects.delete({ id: 'project-id' });
 const paths: Promise<string[] | { output: string }> = sdk.paths.encrypt({ file: 'paths.json' });
 const encoded: Promise<{ output: string }> = sdk.native.encode({ file: 'canvas.json', destination: 'canvas.pb' });
+const stickerSheets = sdk.stickers.build({ file: 'manifest.json', destination: 'sheets' });
+const stickerCheck = sdk.stickers.check({ file: 'sheets/sheet-1.pb' });
+// @ts-expect-error StickerPix builds require a new output directory.
+sdk.stickers.build({ file: 'manifest.json' });
 // @ts-expect-error An image ID must be numeric.
 sdk.images.get({ id: '12', uuid: 'image-uuid' });
 // @ts-expect-error A resource ID is required.

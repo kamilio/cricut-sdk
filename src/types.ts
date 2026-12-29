@@ -29,6 +29,8 @@ export type Canvas = NativeRecord & {
   CanvasType?: number;
   CanvasSize?: Size;
   CanvasRootGraphic?: Graphic;
+  ProjectTypes?: string[];
+  Artboards?: (NativeRecord & { Id?: string; Path?: string; ProjectTypes?: string[] })[];
   IsAutoSaveEnabled?: { value?: boolean };
 };
 export type ImageBody = NativeRecord & { ImageRootGraphic?: Graphic };

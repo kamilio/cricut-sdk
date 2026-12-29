@@ -1,11 +1,13 @@
 import { defineCommand, defineGroup, S } from "toolcraft";
-import { readFile, writeFile } from "node:fs/promises";
-import { basename, extname } from "node:path";
+import assert from "node:assert/strict";
+import { readFile, writeFile, mkdir, rm } from "node:fs/promises";
+import { basename, extname, join } from "node:path";
 import { authStatus, login, saveSession } from "./auth.js";
 import { CricutCloudClient, projectUrl } from "./client.js";
 import { apiMap } from "./api-map.js";
 import { decodeCanvas, encodeCanvas, nativeType, NATIVE_SCHEMA_VERSION } from "./native.js";
 import type { Canvas } from "./types.js";
+import { STICKERPIX, createStickerPixSheets, layoutStickerPix, validateStickerPix } from "./stickerpix.js";
 
 const id = S.String({ minLength: 1 });
 const file = S.String({ description: "Local file path", minLength: 1 });
@@ -13,6 +15,36 @@ const canvasFile = async (path: string): Promise<Canvas> => extname(path) === ".
 
 export function createRoot(client = new CricutCloudClient()) {
   return defineGroup({ name: "cricut", description: "Cricut Design Space cloud projects and Print Then Cut artwork", children: [
+    defineGroup({ name: "stickers", description: "Build and check StickerPix Print + Cut sheets without the desktop app", children: [
+      defineCommand({ name: "requirements", description: "Show verified StickerPix sheet limits and conservative placement clearances", params: S.Object({}), handler: async () => STICKERPIX }),
+      defineCommand({ name: "layout", description: "Pack a JSON array of outer cut widths and heights in inches, without shrinking or rotating", positional: ["file"], params: S.Object({ file }), handler: async ({ params }) => layoutStickerPix(JSON.parse(await readFile(params.file, "utf8"))) }),
+      defineCommand({ name: "check", description: "Check native SDK StickerPix sheet geometry, borders, spacing and print resolution", positional: ["file"], params: S.Object({ file }), handler: async ({ params }) => {
+        const report = validateStickerPix(await canvasFile(params.file));
+        assert(report.ok, report.errors.join("; "));
+        return report;
+      } }),
+      defineCommand({ name: "build", description: "Build native sheets from a manifest of uploaded images into a new directory; does not save cloud projects or print", positional: ["file", "destination"], params: S.Object({ file, destination: file }), handler: async ({ params }) => {
+        const manifest = JSON.parse(await readFile(params.file, "utf8"));
+        assert(typeof manifest.name === "string" && manifest.name.trim() && Array.isArray(manifest.images) && manifest.images.length, "Manifest needs name and images");
+        // Validate sizes before network reads or creating output files.
+        layoutStickerPix(manifest.images.map((item: { width: number; height: number }) => ({ width: item.width + 2 * STICKERPIX.border, height: item.height + 2 * STICKERPIX.border })));
+        const auth = await client.getAuth();
+        assert(auth.userUuid, "The owning user UUID is required");
+        const items = [];
+        for (const item of manifest.images) items.push({ name: item.name, width: item.width, height: item.height, image: await client.getImage(item.imageId, item.imageUuid) });
+        const canvases = createStickerPixSheets(manifest.name, items, auth.userUuid);
+        await mkdir(params.destination);
+        try {
+          const sheets = [];
+          for (const [index, canvas] of canvases.entries()) {
+            const path = join(params.destination, `sheet-${index + 1}.pb`);
+            await writeFile(path, encodeCanvas(canvas), { flag: "wx" });
+            sheets.push({ file: path, name: canvas.CanvasName, ...validateStickerPix(canvas) });
+          }
+          return { sheets };
+        } catch (error) { await rm(params.destination, { recursive: true }); throw error; }
+      } }),
+    ] }),
     defineGroup({ name: "api", description: "Inspect the discovered API and native schema", children: [
       defineCommand({ name: "map", description: "Show verified endpoints", params: S.Object({}), handler: async () => apiMap }),
       defineCommand({ name: "schema", description: "Show a native Protobuf message schema", positional: ["type"], params: S.Object({ type: S.String({ default: "CanvasBody" }) }), handler: async ({ params }) => ({ version: NATIVE_SCHEMA_VERSION, schema: nativeType(params.type).toJSON() }) })

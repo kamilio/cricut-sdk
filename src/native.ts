@@ -9,6 +9,22 @@ import descriptor from "./schema.json" with { type: "json" };
 import type { Canvas, Graphic, ImageBody, Matrix, NativeRecord, Placement } from "./types.js";
 
 export const NATIVE_SCHEMA_VERSION = "Design Space 9.83.76";
+export const TESTED_DESIGN_SPACE_VERSION = "10.16.114";
+
+/** Inspect dependencies without launching Design Space or contacting a device. */
+export function nativeCompatibility() {
+  const helper = "Cricut Design Space.app/Contents/Resources/plugins/path-operation/CricutPathOperation";
+  const executable = process.env.CRICUT_PATH_OPERATION || [join(homedir(), "Applications", helper), join("/Applications", helper)].find(existsSync);
+  let appVersion: string | null = null;
+  if (executable?.includes(".app/Contents/") && process.platform === "darwin") {
+    const plist = executable.slice(0, executable.indexOf(".app/Contents/") + 4) + "/Contents/Info.plist";
+    try { appVersion = execFileSync("/usr/bin/plutil", ["-extract", "CFBundleShortVersionString", "raw", "-o", "-", plist], { encoding: "utf8", timeout: 3000, stdio: ["ignore", "pipe", "pipe"] }).trim(); }
+    catch { /* An unknown version is reported explicitly. */ }
+  }
+  return { schema: NATIVE_SCHEMA_VERSION, testedDesignSpaceVersion: TESTED_DESIGN_SPACE_VERSION,
+    helperPath: executable ?? null, helperInstalled: !!executable && existsSync(executable), appVersion,
+    helperVersionVerified: appVersion === TESTED_DESIGN_SPACE_VERSION, directDeviceSupported: false };
+}
 const protocol = protobuf.Root.fromJSON(descriptor).resolveAll();
 const pathProtocol = protobuf.parse(`syntax="proto3";
 message Settings { string setting1=1; string setting2=2; string settings1=3; string settings2=4; string settings3=5; string settings4=6; string settings5=7; string settings6=8; string settings7=9; string settings8=10; string settings9=11; string settings10=12; string settings11=13; }
@@ -21,9 +37,10 @@ export function processCutPaths(paths: string[], settings: NativeRecord, operati
   assert(Array.isArray(paths) && paths.length > 0 && paths.every(path => typeof path === "string" && path.trim()), "Supply nonempty path strings");
   const bytes = pathProtocol.encode(pathProtocol.fromObject({ logId: "PATH_OPERATION", userSettings: settings, [operation]: { pathData: paths } })).finish();
   const header = Buffer.alloc(4); header.writeUInt32LE(bytes.length);
-  const helper = "Cricut Design Space.app/Contents/Resources/plugins/path-operation/CricutPathOperation";
-  const executable = process.env.CRICUT_PATH_OPERATION || [join(homedir(), "Applications", helper), join("/Applications", helper)].find(existsSync);
+  const compatibility = nativeCompatibility(), executable = compatibility.helperPath;
   assert(executable, "Install Design Space or set CRICUT_PATH_OPERATION to its path helper executable");
+  assert(!compatibility.appVersion || compatibility.helperVersionVerified,
+    `Installed Design Space ${compatibility.appVersion} differs from tested ${TESTED_DESIGN_SPACE_VERSION}; revalidate the helper before using it`);
   let output: Buffer;
   try {
     output = execFileSync(executable, [], { input: Buffer.concat([header, bytes]), timeout: 10000,

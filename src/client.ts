@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { isDeepStrictEqual } from "node:util";
 import { PNG } from "pngjs";
+import jpeg from "jpeg-js";
 import { resolveAuth } from "./auth.js";
 import { decodeCanvas, decodeImage, encodeCanvas, processCutPaths } from "./native.js";
 import { validateStickerPix } from "./stickerpix.js";
@@ -92,12 +93,28 @@ export class CricutCloudClient {
   async getCanvas(canvasId: string): Promise<Canvas> { return decodeCanvas(await this.getCanvasBytes(canvasId)); }
   async createCanvas(canvas: Canvas): Promise<SavedCanvas> {
     assert(canvas.CanvasName?.trim() && canvas.CanvasRootGraphic, "A named canvas with artwork is required");
+    if (canvas.ProjectTypes?.includes("F459")) await this.checkStickerPix(canvas);
     return (await this.request("/canvas/v5/canvases?saveReason=MANUAL_SAVE", { method: "POST", headers: { "Content-Type": CANVAS_MEDIA_TYPE }, body: Buffer.from(encodeCanvas(canvas)) })).json();
   }
-  async updateCanvas(canvasId: string, canvas: Canvas): Promise<void> {
+  async updateCanvas(canvasId: string, canvas: Canvas, expected: Canvas): Promise<{ canvasId: string; verified: true; atomic: false }> {
     assert(canvas.CanvasName?.trim() && canvas.CanvasRootGraphic, "A named canvas with artwork is required");
-    const response = await this.request(`/canvas/v5/canvases/${segment(canvasId)}?saveReason=MANUAL_SAVE`, { method: "PUT", headers: { "Content-Type": CANVAS_MEDIA_TYPE }, body: Buffer.from(encodeCanvas(canvas)) });
+    assert(expected?.CanvasRootGraphic, "Supply the original canvas as expected before updating");
+    if (canvas.ProjectTypes?.includes("F459")) await this.checkStickerPix(canvas);
+    const body = Buffer.from(encodeCanvas(canvas));
+    const current = await this.request(`/canvas/v5/canvases/${segment(canvasId)}`, { headers: { Accept: CANVAS_MEDIA_TYPE } });
+    assert(current.headers.get("Content-Type")?.split(";")[0].trim() === CANVAS_MEDIA_TYPE, "Cricut returned an unexpected canvas content type");
+    assert(isDeepStrictEqual(decodeCanvas(new Uint8Array(await current.arrayBuffer())), decodeCanvas(encodeCanvas(expected))),
+      "Canvas changed since it was read; reload it and reapply the edit");
+    const headers: Record<string, string> = { "Content-Type": CANVAS_MEDIA_TYPE };
+    const etag = current.headers.get("ETag");
+    if (etag && !etag.startsWith("W/")) headers["If-Match"] = etag;
+    else if (current.headers.has("Last-Modified")) headers["If-Unmodified-Since"] = current.headers.get("Last-Modified")!;
+    const response = await this.request(`/canvas/v5/canvases/${segment(canvasId)}?saveReason=MANUAL_SAVE`, { method: "PUT", headers, body });
     await response.body?.cancel();
+    await this.verifyCanvas(canvasId, canvas);
+    // Cricut currently ignores both HTTP conditional headers. The baseline
+    // check prevents stale edits, but cannot promise an atomic server update.
+    return { canvasId, verified: true, atomic: false };
   }
   async deleteCanvas(canvasId: string): Promise<void> {
     const response = await this.request(`/canvas/v5/canvases/${segment(canvasId)}`, { method: "DELETE" });
@@ -163,8 +180,19 @@ export class CricutCloudClient {
 
   /** Read-only proof of native artwork and cut correspondence, without opening the app. */
   async previewStickerPix(canvas: Canvas) {
+    return renderStickerPix(canvas, await this.getStickerPixArtwork(canvas));
+  }
+  async checkStickerPix(canvas: Canvas) {
     const geometry = validateStickerPix(canvas);
-    assert(geometry.ok, geometry.errors.join("; "));
+    assert(geometry.geometryOk, geometry.errors.join("; "));
+    const report = geometry.overlappingBounds.length ? (await this.previewStickerPix(canvas)).report : geometry;
+    assert(report.ok, report.errors.join("; "));
+    return report;
+  }
+  /** Fetch exact native bitmap references and decode paths without modifying cloud data. */
+  async getStickerPixArtwork(canvas: Canvas): Promise<StickerPixArtwork[]> {
+    const geometry = validateStickerPix(canvas);
+    assert(geometry.geometryOk, geometry.errors.join("; "));
     const entries: StickerPixArtwork[] = [], encoded: string[] = [];
     const slots: { entry: StickerPixArtwork; key: "cutPath" | "cachedBorderPath" | "cachedPrintPath" }[] = [];
     const add = (entry: StickerPixArtwork, key: typeof slots[number]["key"], data: unknown) => {
@@ -189,7 +217,8 @@ export class CricutCloudClient {
     }
     const decoded = await this.cutPaths(encoded, "parse");
     slots.forEach((slot, i) => { slot.entry[slot.key] = decoded[i]; });
-    return renderStickerPix(canvas, entries);
+    assert(decoded.length === slots.length, "Native helper returned an incomplete set of paths");
+    return entries;
   }
   async getProjectId(legacyCanvasId: number): Promise<string> {
     assert(Number.isSafeInteger(legacyCanvasId) && legacyCanvasId > 0, "A positive legacy canvas ID is required");
@@ -223,5 +252,10 @@ async function validateImage(image: Blob): Promise<PNG | undefined> {
     catch { throw new Error("The file is not a PNG with valid pixel data and checksums"); }
   } else {
     assert(image.size >= 4 && header[0] === 255 && header[1] === 216 && header[2] === 255, "The file is not a JPEG");
+    try {
+      const bytes = Buffer.from(await image.arrayBuffer());
+      assert(bytes.at(-2) === 255 && bytes.at(-1) === 217);
+      jpeg.decode(bytes, { tolerantDecoding: false, maxResolutionInMP: 64, maxMemoryUsageInMB: 512 });
+    } catch { throw new Error("The file is not a complete JPEG with valid pixel data, up to 64 megapixels"); }
   }
 }

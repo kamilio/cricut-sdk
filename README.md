@@ -26,8 +26,8 @@ Requires Node 22 or later.
 npm ci
 npm test
 npm pack
-npm install --global ./kamils-jamco-cricut-sdk-0.2.0.tgz
-rm ./kamils-jamco-cricut-sdk-0.2.0.tgz
+npm install --global ./kamils-jamco-cricut-sdk-0.4.0.tgz
+rm ./kamils-jamco-cricut-sdk-0.4.0.tgz
 cricut --help
 ```
 
@@ -42,15 +42,17 @@ cricut auth login
 cricut auth status --output json
 ```
 
-Login uses an installed Google Chrome and Cricut's official sign-in page. Complete
-any MFA or verification in the browser. Optionally put `CRICUT_EMAIL` and
-`CRICUT_PASSWORD` in a local `.env` to fill those fields automatically. Passwords
-are never command-line arguments or printed results. Do not commit `.env`.
+`cricut auth login --file private-session.json` imports a private JSON session with
+`accessToken` and, when available, `refreshToken` and `clientId`. Without a file,
+login imports `CRICUT_ACCESS_TOKEN` or an existing desktop session. It never opens
+or automates a browser. Do not put tokens in command arguments or commit session
+files. A new account still needs a valid Cricut-issued session to import.
 
-The CLI saves the returned access token in `.cricut-session.json` in the current
-directory with mode 0600 on POSIX systems. Keep that file private and Git-ignored.
-The temporary browser profile is deleted when login finishes. There is no silent
-refresh or account switching. Run login again after the token expires.
+The CLI stores the session in `.cricut-session.json` with mode 0600. Expiring saved
+sessions refresh through Cricut's OAuth endpoint when a refresh token exists.
+Concurrent calls in one process share the exchange. Otherwise, an expired saved
+session can recover a fresh desktop session for the **same account only**.
+Credentials are never silently switched to another account.
 
 Authentication precedence:
 
@@ -106,7 +108,7 @@ cricut stickers build manifest.json sheets --output json
 cricut stickers check sheets/sheet-1.pb --output json
 cricut canvases create sheets/sheet-1.pb --output json
 # Replace an existing sheet instead of creating a duplicate:
-cricut canvases update CANVAS_UUID sheets/sheet-1.pb
+cricut canvases update CANVAS_UUID sheets/sheet-1.pb --expected original.pb
 ```
 
 `build` reads uploads from Cricut and writes a new local directory. It neither
@@ -130,8 +132,8 @@ undersized artwork and reports low/unknown resolution. It never shrinks images.
 The packer tries 68 deterministic combinations of item order, fit heuristic and
 quarter-turns, retaining the fewest sheets, then
 the most compact occupied height. Larger sets become multiple sheets. Packing
-uses bounding rectangles, so it may use more paper than contour nesting. This is
-a bounded heuristic search, not a guarantee of the mathematical optimum.
+uses bounding rectangles. For irregular silhouettes, use the contour nesting step
+below. Both searches are bounded heuristics, not a guarantee of the mathematical optimum.
 
 For placement alone, `layoutStickerPix([{ width, height }, ...])` or
 `cricut stickers layout sizes.json` accepts **outer cut dimensions**, including
@@ -139,6 +141,48 @@ any border, and returns sheets with input indices and coordinates in inches.
 Each placement includes `rotation` (0 or 90 degrees clockwise). Its `width` and
 `height` describe the rotated outer bounds. It is deterministic and runs offline.
 It never prints.
+
+Each layout item can set `keepUpright: true` to forbid quarter-turns. A fixed
+placement uses `locked: { sheet: 0, x: 0.08, y: 0.08, rotation: 0 }`, with zero-based
+sheet numbers and outer cut coordinates in inches. These fields also work in
+build manifests. Fixed positions are retained as native user locks, and conflicts
+fail before output. Contour nesting rejects locked sheets rather than moving them.
+
+### Contour nesting
+
+`cricut stickers nest nest.json nested-sheets` reads existing native sheets and
+packs their cut silhouettes without changing sticker sizes, print artwork, IDs or
+caches. It writes new `.pb` sheets and 300 DPI proof PNGs. It does not save cloud
+projects or print. Paths in the manifest are relative to that manifest:
+
+```json
+{ "sheets": ["sheets/sheet-1.pb", "sheets/sheet-2.pb"], "keepUpright": true }
+```
+
+The search tries four deterministic orders on a conservative 25 DPI occupancy
+grid, then checks candidate cut clearances at 300 DPI. It never increases sheet
+count. When the original satisfies the rotation constraint, a candidate must also
+reduce sheet count or occupied height. Failed candidates are discarded, and the
+verified original remains the fallback. `keepUpright` forbids quarter-turns for
+every sticker. If that constraint cannot fit within the original sheet count, the
+command fails without writing files.
+
+```ts
+import { nestStickerPixSheets } from '@kamils-jamco/cricut-sdk'
+
+const artwork = (await Promise.all(canvases.map(c => client.getStickerPixArtwork(c)))).flat()
+const packed = nestStickerPixSheets(canvases, artwork, true)
+// packed.canvases, packed.previews, packed.reports, packed.beforeSheets, packed.afterSheets
+```
+
+`validateStickerPix` is the offline structural and bounding-box check. Its
+`geometryOk` excludes spacing, and `overlappingBounds` identifies pairs that need
+contour verification. Neither field alone proves a sheet safe. `client.checkStickerPix`,
+CLI `stickers check`, and StickerPix cloud saves verify actual contours when
+bounding boxes overlap. This requires network reads and the native path helper.
+Use `preview` to check artwork and caches on every sheet, including rectangle layouts.
+Do image replacements before nesting: `replace` requires nonoverlapping outer
+bounds and deliberately refuses nested sheets it cannot verify from geometry alone.
 
 The native border cache may be regenerated by Cricut when Design Space opens a
 sheet. `canvases verify` compares exact native data and can report a difference
@@ -154,7 +198,7 @@ cricut images upload replacement.png --name 'New sticker' --output json
 cricut stickers replace sheet.pb revised.pb --graphic-id STICKER_GRAPHIC_UUID \
   --image-id=-123 --image-uuid UPLOAD_UUID --name 'New sticker' --max-size 1.2
 cricut stickers preview revised.pb proof.png --output json
-cricut canvases update CANVAS_UUID revised.pb
+cricut canvases update CANVAS_UUID revised.pb --expected sheet.pb
 cricut canvases verify CANVAS_UUID revised.pb --output json
 ```
 
@@ -171,12 +215,15 @@ The helper is found in `~/Applications` or `/Applications` on macOS. On other
 installations, set `CRICUT_PATH_OPERATION` to its executable. Path decoding also
 needs a valid Cricut session for account-specific settings.
 
-The proof checks artwork alpha against the native path, connected outer borders,
+The proof checks actual PNG dimensions against metadata, artwork alpha against the native path, connected outer borders,
 cached print artwork, and any saved border outlines. It requires at least 97%
 pixel intersection-over-union for source artwork and 98% for cached borders.
 These tolerances allow tracing and rasterization differences. Unsupported bitmap
-adjustments, hidden contours and cache transforms fail explicitly. Every sticker
-must form one connected outer piece. A gray edge shows the cut boundary in the
+adjustments, hidden contours and cache transforms fail explicitly. Every source contour must close explicitly. Each cached kiss-cut border must have
+exactly one closed contour, no holes and no disconnected pieces. Nested layouts reserve
+both the generated border and accepted cached border when those differ within tolerance. Native solid fills,
+artwork strokes, conflicting artboard intents and duplicate graphic IDs are rejected.
+Every sticker must form one connected outer piece. A gray edge shows the cut boundary in the
 300 DPI PNG. **This is a layout proof, not calibrated printer artwork or a device
 job.** Its result includes `deviceJob: false` and `physicalCutVerified: false`.
 Full vector bounds are checked before raster clipping, allowing the two-source-pixel
@@ -228,7 +275,7 @@ cricut native encode source.json rebuilt.pb
 cricut canvases verify CANVAS_UUID rebuilt.pb --output json
 
 cricut canvases create rebuilt.pb --output json
-cricut canvases update CANVAS_UUID rebuilt.pb
+cricut canvases update CANVAS_UUID rebuilt.pb --expected source.pb
 cricut canvases preview CANVAS_UUID preview.png
 cricut canvases delete CANVAS_UUID
 
@@ -248,7 +295,12 @@ cricut api schema CanvasBody --output json
 or absent. Negative uploaded image IDs are valid. Canvas UUIDs, legacy numeric
 canvas IDs and project IDs are different identifiers.
 
-Create writes a new cloud canvas. Update replaces only the specified canvas.
+Create writes a new cloud canvas. Update requires the original canvas (`--expected` in the CLI, third argument in
+`client.updateCanvas(id, edited, original)`). It rejects a changed baseline and
+verifies the saved data afterward. Cricut currently ignores `If-Match` and
+`If-Unmodified-Since`, confirmed on a disposable project. The result therefore
+reports `atomic: false`: a simultaneous external edit during the GET/PUT window
+cannot be prevented by this API. Serialize edits to a project.
 `canvases delete` removes canvas data but can leave the project card in My Stuff.
 Use `projects delete` with the project ID to remove that record, as Design Space
 does. Image deletion removes the library entry and then requests native-file
@@ -356,7 +408,14 @@ executable. On macOS the SDK checks the standard Design Space application path.
 Set `CRICUT_PATH_OPERATION` to its actual executable path elsewhere. The executable
 is supplied by Cricut and is not bundled in this package.
 
+`cricut native status --output json` reports the installed helper path, app
+version, native schema version and direct-device capability. The helper was tested
+with Design Space 10.16.114. A known different version is rejected before path
+operations. An unidentifiable custom helper is reported as unverified. Protobuf
+encoding/decoding does not require the helper or an app installation.
+
 ```sh
+cricut native status --output json
 cricut paths encrypt authored-paths.json --destination encrypted.json
 cricut paths parse encrypted.json --destination decoded.json
 ```
@@ -364,6 +423,14 @@ cricut paths parse encrypted.json --destination decoded.json
 Each input is a JSON array of authored path strings. The helper performs no artwork
 generation or automatic welding. The SDK checks framed responses and preserves
 input order. These commands do not start a physical cut.
+
+## Upgrading from 0.3
+
+Cloud updates now require the original canvas as the third SDK argument or CLI
+`--expected` file. Login imports a session using `login(file?)` / `auth login --file`.
+The old email/password browser-automation login and its Playwright dependency
+have been removed. Existing access-token-only sessions still work until expiry,
+then need a refresh credential or a fresh same-account desktop session.
 
 ## Errors and testing
 

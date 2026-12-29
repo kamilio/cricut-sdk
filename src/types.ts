@@ -1,4 +1,4 @@
-export type CricutAuth = { accessToken: string; expiresAt?: number; userUuid?: string };
+export type CricutAuth = { accessToken: string; expiresAt?: number; userUuid?: string; refreshToken?: string; clientId?: string };
 export type Matrix = { A?: number; B?: number; C?: number; D?: number; E?: number; F?: number };
 export type Size = { Width?: number; Height?: number };
 export type NativeRecord = { [field: string]: unknown };

@@ -24,7 +24,7 @@ export function tokenAuth(accessToken: string): CricutAuth {
   return { accessToken, expiresAt: expiry === undefined ? undefined : expiry * 1000, userUuid };
 }
 
-export async function readDesktopSession(userData = join(homedir(), ".cricut-design-space", "UserData")): Promise<CricutAuth> {
+export async function readDesktopSession(userData = join(homedir(), ".cricut-design-space", "UserData"), userUuid?: string): Promise<CricutAuth> {
   const directory = await mkdtemp(join(process.cwd(), ".cricut-sdk-session-"));
   await chmod(directory, 0o700);
   const candidates: CricutAuth[] = [];
@@ -37,7 +37,12 @@ export async function readDesktopSession(userData = join(homedir(), ".cricut-des
         try {
           assert(value[0] === 0 || value[0] === 1);
           const entry = JSON.parse(value.subarray(1).toString(value[0] === 0 ? "utf16le" : "utf8"));
-          candidates.push(tokenAuth(entry.body.access_token));
+          const auth = tokenAuth(entry.body.access_token);
+          if (entry.body.refresh_token) {
+            const clientId = key.toString().split("@@auth0spajs@@::")[1]?.split("::")[0];
+            if (clientId) { auth.refreshToken = entry.body.refresh_token; auth.clientId = clientId; }
+          }
+          if (!userUuid || auth.userUuid === userUuid) candidates.push(sessionAuth(auth));
         } catch { /* Ignore corrupt or non-token Auth0 entries without logging their contents. */ }
       }
     } finally { await db.close(); }
@@ -52,15 +57,74 @@ export async function readDesktopSession(userData = join(homedir(), ".cricut-des
   return candidates[0];
 }
 
+const pendingSessions = new Map<string, Promise<CricutAuth>>();
+
 export async function resolveAuth(): Promise<CricutAuth> {
   if (process.env.CRICUT_ACCESS_TOKEN) return tokenAuth(process.env.CRICUT_ACCESS_TOKEN);
-  try {
-    const saved = JSON.parse(await readFile(".cricut-session.json", "utf8"));
-    return tokenAuth(saved.accessToken);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw new Error("Invalid local Cricut session; run cricut auth login again");
+  const directory = process.cwd(), key = directory + "\n" + (process.env.CRICUT_USER_DATA || "");
+  let pending = pendingSessions.get(key);
+  if (!pending) {
+    pending = resolveSavedSession(directory).finally(() => { pendingSessions.delete(key); });
+    pendingSessions.set(key, pending);
   }
-  return readDesktopSession(process.env.CRICUT_USER_DATA);
+  return pending;
+}
+
+function sessionAuth(session: CricutAuth): CricutAuth {
+  const auth = tokenAuth(session.accessToken);
+  if (session.refreshToken !== undefined || session.clientId !== undefined) {
+    assert(typeof session.refreshToken === "string" && session.refreshToken.length > 0 &&
+      typeof session.clientId === "string" && session.clientId.length > 0, "Invalid Cricut refresh session");
+    auth.refreshToken = session.refreshToken; auth.clientId = session.clientId;
+  }
+  return auth;
+}
+
+async function resolveSavedSession(directory: string): Promise<CricutAuth> {
+  let auth: CricutAuth;
+  try { auth = sessionAuth(JSON.parse(await readFile(join(directory, ".cricut-session.json"), "utf8"))); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw new Error("Invalid local Cricut session; import a valid session with cricut auth login --file");
+    auth = await readDesktopSession(process.env.CRICUT_USER_DATA);
+  }
+  if (auth.expiresAt === undefined || auth.expiresAt > Date.now() + 60_000) return auth;
+  if (auth.refreshToken) {
+    try {
+      const refreshed = await refreshAuth(auth);
+      await saveSession(refreshed, directory);
+      return refreshed;
+    } catch {
+      // A simultaneous CLI may have rotated and saved the refresh token.
+      try {
+        const saved = sessionAuth(JSON.parse(await readFile(join(directory, ".cricut-session.json"), "utf8")));
+        if (saved.accessToken !== auth.accessToken && saved.userUuid === auth.userUuid && saved.expiresAt! > Date.now()) return saved;
+      } catch { /* Continue with same-account desktop recovery. */ }
+    }
+  }
+  let desktop: CricutAuth;
+  try { desktop = await readDesktopSession(process.env.CRICUT_USER_DATA, auth.userUuid); }
+  catch { throw new Error("Cricut session expired and could not refresh; import a fresh session with cricut auth login --file"); }
+  assert(auth.userUuid && desktop.userUuid === auth.userUuid, "Desktop session belongs to a different or unknown account; import it explicitly");
+  if (desktop.expiresAt !== undefined && desktop.expiresAt <= Date.now() && desktop.refreshToken) desktop = await refreshAuth(desktop);
+  assert(desktop.expiresAt !== undefined && desktop.expiresAt > Date.now(), "Cricut session expired; import a fresh session with cricut auth login --file");
+  await saveSession(desktop, directory);
+  return desktop;
+}
+
+export async function refreshAuth(session: CricutAuth, fetcher: typeof fetch = fetch): Promise<CricutAuth> {
+  assert(session.refreshToken && session.clientId && session.userUuid, "A refresh token, client ID and account identity are required");
+  try {
+    const response = await fetcher("https://auth.cricut.com/oauth/token", {
+      method: "POST", headers: { "Content-Type": "application/json" }, redirect: "error",
+      signal: AbortSignal.timeout(30_000),
+      body: JSON.stringify({ grant_type: "refresh_token", client_id: session.clientId, refresh_token: session.refreshToken }),
+    });
+    if (!response.ok) { await response.body?.cancel(); throw new Error(); }
+    const result = await response.json();
+    const auth = sessionAuth({ accessToken: result.access_token, refreshToken: result.refresh_token ?? session.refreshToken, clientId: session.clientId });
+    assert(auth.userUuid === session.userUuid && auth.expiresAt !== undefined && auth.expiresAt > Date.now());
+    return auth;
+  } catch { throw new Error("Cricut session refresh failed or returned an invalid account; import a fresh session"); }
 }
 
 export function authStatus(auth: CricutAuth) {
@@ -68,43 +132,24 @@ export function authStatus(auth: CricutAuth) {
 }
 
 
-export async function saveSession(auth: CricutAuth): Promise<void> {
-  tokenAuth(auth.accessToken);
-  const temporary = `.cricut-sdk-session-${randomUUID()}`;
+export async function saveSession(auth: CricutAuth, directory = process.cwd()): Promise<void> {
+  const session = sessionAuth(auth);
+  const temporary = join(directory, `.cricut-sdk-session-${randomUUID()}`);
   try {
-    await writeFile(temporary, JSON.stringify({ accessToken: auth.accessToken }), { mode: 0o600, flag: "wx" });
-    await rename(temporary, ".cricut-session.json");
+    await writeFile(temporary, JSON.stringify(session), { mode: 0o600, flag: "wx" });
+    await rename(temporary, join(directory, ".cricut-session.json"));
   } finally { await unlink(temporary).catch(error => { if (error.code !== "ENOENT") throw error; }); }
 }
 
-export async function login(email?: string, password?: string): Promise<CricutAuth> {
-  assert((email === undefined && password === undefined) ||
-    (typeof email === "string" && email.trim() && typeof password === "string" && password.length),
-    "Provide both Cricut email and password, or sign in interactively");
-  const { chromium } = await import("playwright-core");
-  const directory = await mkdtemp(join(process.cwd(), ".cricut-sdk-session-"));
-  try {
-    const browser = await chromium.launchPersistentContext(directory, { channel: "chrome", headless: false,
-      downloadsPath: directory, tracesDir: directory });
-    try {
-      const page = await browser.newPage();
-      const tokenResponse = page.waitForResponse(response => {
-        const url = new URL(response.url());
-        return url.origin === "https://auth.cricut.com" && url.pathname === "/oauth/token" && response.request().method() === "POST";
-      }, { timeout: 180000 }).then(response => ({ response }), () => ({ response: undefined }));
-      await page.goto("https://myaccount.cricut.com/", { waitUntil: "domcontentloaded" });
-      if (email !== undefined && password !== undefined) {
-        await page.locator('input[type="password"]').waitFor({ timeout: 30000 });
-        assert(new URL(page.url()).origin === "https://auth.cricut.com", "Unexpected Cricut login origin");
-        await page.locator('input[type="email"]').fill(email);
-        await page.locator('input[type="password"]').fill(password);
-        await page.locator('button[type="submit"]').click();
-      }
-      const { response } = await tokenResponse;
-      assert(response && response.ok(), "Cricut sign-in did not complete. Complete any verification in the browser and try again");
-      return tokenAuth((await response.json()).access_token);
-    } finally { await browser.close(); }
-  } catch {
-    throw new Error("Cricut sign-in failed. Google Chrome must be installed. Check the account credentials and complete any verification in the browser");
-  } finally { await rm(directory, { recursive: true, force: true }); }
+/** Import a private token/session file or an existing desktop session. Never opens a browser. */
+export async function login(file?: string): Promise<CricutAuth> {
+  let auth: CricutAuth;
+  if (file) {
+    try { auth = sessionAuth(JSON.parse(await readFile(file, "utf8"))); }
+    catch { throw new Error("Could not import the private Cricut session JSON file"); }
+  } else if (process.env.CRICUT_ACCESS_TOKEN) auth = tokenAuth(process.env.CRICUT_ACCESS_TOKEN);
+  else auth = await readDesktopSession(process.env.CRICUT_USER_DATA);
+  if (auth.expiresAt !== undefined && auth.expiresAt <= Date.now() && auth.refreshToken) auth = await refreshAuth(auth);
+  assert(auth.expiresAt === undefined || auth.expiresAt > Date.now(), "Imported Cricut session has expired");
+  return auth;
 }

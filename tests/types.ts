@@ -28,3 +28,8 @@ sdk.canvases.nonexistent({});
 // @ts-expect-error Native encoding requires a destination file.
 sdk.native.encode({ file: 'canvas.json' });
 void listed; void canvas; void link; void paths; void encoded; void paginate;
+
+const nestedSheets = sdk.stickers.nest({ file: 'nest.json', destination: 'nested' });
+const guardedUpdate = sdk.canvases.update({ id: 'canvas', file: 'edited.pb', expected: 'original.pb' });
+// @ts-expect-error Updates require the original baseline.
+sdk.canvases.update({ id: 'canvas', file: 'edited.pb' });

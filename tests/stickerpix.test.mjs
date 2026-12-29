@@ -7,7 +7,7 @@ import { STICKERPIX, layoutStickerPix, createStickerPixSheets, validateStickerPi
 const image = () => ({ ImageRootGraphic: graphicGroup("upload", [{
   GraphicId: "layer", Transform: { A: 1, D: 1 }, Visible: true,
   LayerGraphic: { LayerOutputType: 3, LayerNativeSize: { Width: 500, Height: 600 }, LayerData: new Uint8Array([1]),
-    LayerFill: { FillBitmap: { PrintMetaData: { FillSize: { Width: 500, Height: 600 } } } } },
+    LayerFill: { FillType: 2, FillBitmap: { PrintMetaData: { FillSize: { Width: 500, Height: 600 } } } } },
 }]) });
 const items = (count = 12) => Array.from({ length: count }, (_, i) => ({ name: `animal ${i}`, image: image(), width: 1.28, height: 1.54 }));
 
@@ -162,4 +162,16 @@ test("command-shaped SDK builds native files, checks them and refuses to replace
     await writeFile(join(dir, "bad.pb"), encodeCanvas(bad));
     await assert.rejects(sdk.stickers.check({ file: join(dir, "bad.pb") }), /F459/);
   } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test("upright and locked placement constraints preserve positions without shrinking", () => {
+  const sizes = [{ width: 2.5, height: 3.5, keepUpright: true }, { width: 2.5, height: 3.5, keepUpright: true }];
+  const upright = layoutStickerPix(sizes); assert.equal(upright.length, 2); assert(upright.flat().every(x => x.rotation === 0));
+  const locked = [{ width: 1, height: 1, locked: { sheet: 0, x: 1.2, y: 2.3 } }, ...Array.from({ length: 10 }, () => ({ width: .7, height: .8 }))];
+  const layout = layoutStickerPix(locked); checkLayout(locked, layout);
+  assert.deepEqual(layout[0].find(x => x.index === 0), { index: 0, x: 1.2, y: 2.3, width: 1, height: 1, rotation: 0 });
+  assert.throws(() => layoutStickerPix([locked[0], locked[0]]), /Locked stickers overlap/);
+  assert.throws(() => layoutStickerPix([{ width: 1, height: 1, keepUpright: true, locked: { sheet: 0, x: .08, y: .08, rotation: 90 } }]), /keepUpright/);
+  assert.throws(() => layoutStickerPix([{ width: 1, height: 1, locked: { sheet: 0, x: 0, y: 0 } }]), /safe sheet/);
+  assert.throws(() => layoutStickerPix([{ width: 1, height: 1, locked: { sheet: 2, x: .08, y: .08 } }]), /Invalid locked/);
 });

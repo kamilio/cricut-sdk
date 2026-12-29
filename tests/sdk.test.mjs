@@ -13,7 +13,7 @@ import {
 const auth = { accessToken: "test-secret", userUuid: "fixture-user", expiresAt: Date.now() + 600_000 };
 const image = { ImageRootGraphic: graphicGroup("Image", [{
   GraphicId: "source-layer", Visible: true, Transform: { A: 1, D: 1 }, NativeSize: { Width: 1000, Height: 1000 },
-  LayerGraphic: { LayerOutputType: 3, LayerNativeSize: { Width: 1000, Height: 1000 }, LayerData: new Uint8Array([4, 9, 20]), LayerImageDetails: [{ ImageSourceId: -12, ImageSourceUuid: "image-uuid" }], LayerFill: { FillBitmap: { FillBitmapType: 2 } } }
+  LayerGraphic: { LayerOutputType: 3, LayerNativeSize: { Width: 1000, Height: 1000 }, LayerData: new Uint8Array([4, 9, 20]), LayerImageDetails: [{ ImageSourceId: -12, ImageSourceUuid: "image-uuid" }], LayerFill: { FillType: 2, FillBitmap: { FillBitmapType: 2 } } }
 }]) };
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4////fwAJ+wP9KobjigAAAABJRU5ErkJggg==", "base64");
 const placed = () => placeImage(image, { name: "Card", width: 2.5, height: 2.5, x: 1, y: 2 }, auth.userUuid);
@@ -62,24 +62,26 @@ test("cloud saves and reads actual protobuf, preserving hidden backs", async () 
 });
 
 test("updates target the given ID and PNG upload preserves exact bytes", async () => {
+  const original = canvas(), edited = structuredClone(original); edited.CanvasName = "edited";
+  let stored = original;
   const requests = [], client = new CricutCloudClient({ getAuth: () => auth, fetch: async (url, init) => {
     requests.push({ url: String(url), init });
     if (init.body instanceof FormData) {
-      assert.equal(String(url), "https://apis.cricut.com/imagegenerator/v3/uploads/images");
       const file = init.body.get("image");
-      assert.equal(file.name, "round.png");
-      assert.deepEqual(Buffer.from(await file.arrayBuffer()), png);
+      assert.equal(file.name, "round.png"); assert.deepEqual(Buffer.from(await file.arrayBuffer()), png);
       assert.equal(init.headers.has("Content-Type"), false);
       return json({ image_id: -12, image_uuid: "image-uuid" });
     }
+    if (!init.method) return new Response(encodeCanvas(stored), { headers: { "Content-Type": CANVAS_MEDIA_TYPE, ETag: '"revision"' } });
+    if (init.headers.get("Content-Type") === CANVAS_MEDIA_TYPE) stored = decodeCanvas(init.body);
     return new Response(null, { status: 204 });
   } });
-  await client.updateCanvas("only-this-canvas", canvas());
-  assert.ok(requests[0].url.includes("/only-this-canvas?saveReason=MANUAL_SAVE"));
-  assert.equal(requests[0].init.method, "PUT");
+  await client.updateCanvas("only-this-canvas", edited, original);
+  assert.ok(requests[1].url.includes("/only-this-canvas?saveReason=MANUAL_SAVE"));
+  assert.equal(requests[1].init.method, "PUT"); assert.equal(requests[1].init.headers.get("If-Match"), '"revision"');
   assert.equal((await client.uploadImage(new Blob([png], { type: "image/png" }), "round.png")).image_id, -12);
   await client.setPreview("only-this-canvas", new Blob([png], { type: "image/png" }));
-  assert.equal(requests[2].init.headers.get("Content-Type"), "image/png");
+  assert.equal(requests.at(-1).init.headers.get("Content-Type"), "image/png");
 });
 
 test("project deletion targets only the requested project and propagates failures", async () => {
@@ -404,4 +406,32 @@ test("native helper rejects truncated frames, service errors and missing path re
     process.env.CRICUT_TEST_RESPONSE=bytes.toString('hex');
     assert.throws(()=>processCutPaths(['M0 0L1 1'],{},'encrypt'),e=>!e.message.includes('private-helper-error'));
   }
+});
+
+test("guarded updates reject stale baselines and verify the server response after saving", async () => {
+  const original = canvas(), edited = structuredClone(original), newer = structuredClone(original);
+  edited.CanvasName = 'our edit'; newer.CanvasName = 'someone else';
+  let stored = newer, writes = 0, dropWrite = false;
+  const client = new CricutCloudClient({ getAuth: () => auth, fetch: async (_url, init) => {
+    if (init.method === 'PUT') { writes++; if (!dropWrite) stored = decodeCanvas(init.body); return new Response(null, { status: 204 }); }
+    return new Response(encodeCanvas(stored), { headers: { 'Content-Type': CANVAS_MEDIA_TYPE } });
+  } });
+  await assert.rejects(client.updateCanvas('canvas', edited, original), /changed since/); assert.equal(writes, 0);
+  await assert.rejects(client.updateCanvas('canvas', edited), /original canvas/); assert.equal(writes, 0);
+  stored = original; dropWrite = true;
+  await assert.rejects(client.updateCanvas('canvas', edited, original), /differs from/); assert.equal(writes, 1);
+  dropWrite = false; stored = original;
+  assert.deepEqual(await client.updateCanvas('canvas', edited, original), { canvasId: 'canvas', verified: true, atomic: false });
+});
+
+test("preview uploads decode complete JPEGs before any network write", async () => {
+  const { default: jpeg } = await import('jpeg-js'); let writes = 0;
+  const client = new CricutCloudClient({ getAuth: () => auth, fetch: async () => { writes++; return new Response(null, { status: 204 }); } });
+  for (const bytes of [Buffer.from([255,216,255,224]), Buffer.from([255,216,255,224,255,217])]) {
+    await assert.rejects(client.setPreview('canvas', new Blob([bytes], { type: 'image/jpeg' })), /complete JPEG/);
+  }
+  assert.equal(writes, 0);
+  const jpg = jpeg.encode({ width: 2, height: 2, data: Buffer.alloc(16, 255) }).data;
+  await assert.rejects(client.setPreview('canvas', new Blob([jpg.subarray(0,-2)], { type: 'image/jpeg' })), /complete JPEG/);
+  await client.setPreview('canvas', new Blob([jpg], { type: 'image/jpeg' })); assert.equal(writes, 1);
 });

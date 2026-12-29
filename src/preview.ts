@@ -9,6 +9,39 @@ export type StickerPixArtwork = {
   graphicId: string; png: Uint8Array; cutPath: string;
   cachedBorderPath?: string; cachedPrintPath?: string;
 };
+export type StickerFootprint = { graphicId: string; data: Uint8Array; width: number; height: number; widthInches: number; heightInches: number };
+
+export function rotateMask(data: Uint8Array, width: number, height: number) {
+  const rotated = new Uint8Array(data.length);
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) rotated[x * height + height - 1 - y] = data[y * width + x];
+  return { data: rotated, width: height, height: width };
+}
+
+/** Conservative square dilation, including padding beyond the source bitmap. */
+export function dilateMask(source: Uint8Array, sw: number, sh: number, radius: number) {
+  const width = sw + radius * 2, height = sh + radius * 2;
+  const padded = new Uint8Array(width * height), horizontal = new Uint8Array(width * height), data = new Uint8Array(width * height);
+  for (let y = 0; y < sh; y++) padded.set(source.subarray(y * sw, (y + 1) * sw), (y + radius) * width + radius);
+  for (let y = 0; y < height; y++) {
+    let count = 0;
+    for (let x = 0; x <= radius; x++) count += padded[y * width + x];
+    for (let x = 0; x < width; x++) {
+      horizontal[y * width + x] = Number(count > 0);
+      if (x >= radius) count -= padded[y * width + x - radius];
+      if (x + radius + 1 < width) count += padded[y * width + x + radius + 1];
+    }
+  }
+  for (let x = 0; x < width; x++) {
+    let count = 0;
+    for (let y = 0; y <= radius; y++) count += horizontal[y * width + x];
+    for (let y = 0; y < height; y++) {
+      data[y * width + x] = Number(count > 0);
+      if (y >= radius) count -= horizontal[(y - radius) * width + x];
+      if (y + radius + 1 < height) count += horizontal[(y + radius + 1) * width + x];
+    }
+  }
+  return { data, width, height };
+}
 
 export function stickerImageLayer(sticker: Graphic): NativeLayer {
   const layers: NativeLayer[] = [];
@@ -27,7 +60,12 @@ export function stickerCacheLayers(g: Graphic, layer: NativeLayer) {
   const border = cache.Layers.find(c => c.LayerGraphic?.LayerOutputType === 32);
   const print = cache.Layers.find(c => c.LayerGraphic?.LayerOutputType === 34);
   assert(cache.Layers.length === 2 && border && print, `${g.DisplayName}: unsupported sticker cache`);
+  assert(![border, print].some(g => (g.LayerGraphic?.LayerStroke as NativeRecord)?.StrokeType) &&
+    !print.LayerGraphic?.LayerPolarity, `${g.DisplayName}: unsupported cached stroke or polarity`);
   const t = border.Transform;
+  const settings = (g.GraphicContainer!.StickerizedGraphic as NativeRecord).Border as NativeRecord;
+  assert(border.LayerGraphic?.LayerFill?.FillType === 1 && border.LayerGraphic.LayerFill.FillSolidColor === settings.Color &&
+    !border.LayerGraphic.LayerPolarity, `${g.DisplayName}: unsupported cached border fill`);
   assert(t?.A === 1 && t.D === 1 && !t.B && !t.C && !t.E && !t.F && border.Visible !== false && print.Visible !== false &&
     !border.MirrorHorizontal && !border.MirrorVertical && !print.MirrorHorizontal && !print.MirrorVertical,
     `${g.DisplayName}: unsupported cached border transform`);
@@ -46,7 +84,7 @@ function bitmap(png: Uint8Array, width: number, height: number, x = 0, y = 0): s
 }
 function path(value: string, fillRule: string): string {
   assert(typeof value === "string" && value.length < 10_000_000 && /^[\sMLCQHVSTAZmlcqhvstaz0-9eE.,+\-]+$/.test(value), "Invalid decoded SVG cut path");
-  return `<path d="${value}" fill="black" fill-rule="${fillRule}"/>`;
+  return `<path d="${transformPath(value, 1, 1)}" fill="black" fill-rule="${fillRule}"/>`;
 }
 function raster(source: string) { return new Resvg(source, { font: { loadSystemFonts: false } }).render(); }
 function boundsWithin(source: string, x: number, y: number, width: number, height: number, tolerance: number): boolean {
@@ -98,7 +136,7 @@ function components(data: Uint8Array, width: number): number {
  * Compare current artwork to its native path and any stored border cache. */
 export function renderStickerPix(canvas: Canvas, artwork: StickerPixArtwork[]) {
   const geometry = validateStickerPix(canvas);
-  assert(geometry.ok, geometry.errors.join("; "));
+  assert(geometry.geometryOk, geometry.errors.join("; "));
   const errors: string[] = [], warnings = [...geometry.warnings];
   const checks: { graphicId: string; name: string; artworkPathOverlap: number; borderComponents: number;
     cachedBorderOverlap: number | null }[] = [];
@@ -106,6 +144,7 @@ export function renderStickerPix(canvas: Canvas, artwork: StickerPixArtwork[]) {
   assert(artwork.length === groups.length && new Set(artwork.map(a => a.graphicId)).size === artwork.length,
     "Supply exactly one artwork entry for each sticker graphic ID");
   const body: string[] = [];
+  const footprints: StickerFootprint[] = [];
   for (const [index, g] of groups.entries()) {
     const p = geometry.stickers[index], name = p.name;
     const input = artwork.find(a => a.graphicId === g.GraphicId);
@@ -131,9 +170,14 @@ export function renderStickerPix(canvas: Canvas, artwork: StickerPixArtwork[]) {
     assert(!mapping || (mapping.Width === size.Width && mapping.Height === size.Height), `${name}: unsupported bitmap size mapping`);
     const png = Buffer.from(input.png);
     assert(png.length >= 24 && png.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) &&
-      png.readUInt32BE(16) * png.readUInt32BE(20) <= 40_000_000, `${name}: expected a PNG up to 40 megapixels`);
+      png.readUInt32BE(16) * png.readUInt32BE(20) <= 64_000_000, `${name}: expected a PNG up to 64 megapixels`);
     // Decode once to reject truncated/corrupt images before the renderer can omit them.
-    PNG.sync.read(png);
+    const actualPixels = PNG.sync.read(png);
+    const metadata = (fill.PrintMetaData as NativeRecord)?.FillSize as { Width?: number; Height?: number } | undefined;
+    if (metadata?.Width !== actualPixels.width || metadata?.Height !== actualPixels.height) errors.push(`${name}: print bitmap dimensions differ from native resolution metadata`);
+    const imageTransform = g.GraphicContainer!.Children![0].Transform!;
+    const actualDpi = Math.min(actualPixels.width / (size.Width! * imageTransform.A! / 72), actualPixels.height / (size.Height! * imageTransform.D! / 72));
+    if (actualDpi < STICKERPIX.minDpi && !warnings.includes(`${name}: print resolution is below 200 DPI`)) warnings.push(`${name}: actual print resolution is below 200 DPI`);
     const rule = layer.LayerFill!.FillRule === 1 ? "nonzero" : "evenodd";
     const sourcePath = path(input.cutPath, rule);
     const resolution = Math.min(1, 1600 / Math.max(size.Width!, size.Height!));
@@ -163,13 +207,20 @@ export function renderStickerPix(canvas: Canvas, artwork: StickerPixArtwork[]) {
     const shape = path(transformedPath, rule).replace('/>', ` stroke="black" stroke-width="${2 * b}" stroke-linejoin="round" stroke-linecap="round"/>`);
     const borderMask = mask(raster(svg(pw, ph, box, shape)).pixels);
     fillHoles(borderMask, pw, ph);
+    const footprint = borderMask.slice();
+    footprints.push({ graphicId: g.GraphicId!, data: footprint, width: pw, height: ph, widthInches: (w + 2 * b) / 72, heightInches: (h + 2 * b) / 72 });
     const borderComponents = components(borderMask, pw);
     if (borderComponents !== 1) errors.push(`${name}: border forms ${borderComponents} separate pieces instead of one sticker`);
     let cachedBorderOverlap: number | null = null;
     if (input.cachedBorderPath !== undefined) {
-      const cachedSvg = svg(pw, ph, box, path(input.cachedBorderPath, "nonzero"));
+      const cachedSvg = svg(pw, ph, box, path(transformPath(input.cachedBorderPath, 1, 1, 1), "nonzero"));
       if (!boundsWithin(cachedSvg, -b, -b, w + 2 * b, h + 2 * b, 72 / 300)) errors.push(`${name}: stored border exceeds declared cut bounds`);
       const cached = mask(raster(cachedSvg).pixels);
+      // Reserve both outlines when their accepted tracing tolerance differs.
+      for (let i = 0; i < footprint.length; i++) footprint[i] ||= cached[i];
+      if (components(cached, pw) !== 1) errors.push(`${name}: stored border has disconnected pieces`);
+      const solid = cached.slice(); fillHoles(solid, pw, ph);
+      if (solid.some((value, i) => value !== cached[i])) errors.push(`${name}: stored kiss-cut border has interior holes`);
       cachedBorderOverlap = agreement(cached, borderMask);
       if (cachedBorderOverlap < .98) errors.push(`${name}: stored border differs from current artwork (${(100 * cachedBorderOverlap).toFixed(2)}% overlap)`);
     }
@@ -192,23 +243,45 @@ export function renderStickerPix(canvas: Canvas, artwork: StickerPixArtwork[]) {
     body.push(`<g transform="matrix(${gt.A} ${gt.B || 0} ${gt.C || 0} ${gt.D} ${gt.E || 0} ${gt.F || 0})">${bitmap(PNG.sync.write(borderPng), w + 2 * b, h + 2 * b, -b, -b)}${bitmap(png, w, h)}</g>`);
     checks.push({ graphicId: g.GraphicId!, name, artworkPathOverlap, borderComponents, cachedBorderOverlap });
   }
+  const clearance = Math.ceil(STICKERPIX.gap * 300 / 2) + 1;
+  const expanded = new Map<number, ReturnType<typeof dilateMask> & { x: number; y: number }>();
+  const at = (index: number) => {
+    if (!expanded.has(index)) {
+      const p = geometry.stickers[index], f = footprints[index];
+      const turned = p.rotation ? rotateMask(f.data, f.width, f.height) : f;
+      expanded.set(index, { ...dilateMask(turned.data, turned.width, turned.height, clearance), x: Math.round(p.x * 300) - clearance, y: Math.round(p.y * 300) - clearance });
+    }
+    return expanded.get(index)!;
+  };
+  for (const { a, b } of geometry.overlappingBounds) {
+    const left = at(a), right = at(b); let collision = false;
+    for (let y = Math.max(left.y, right.y); !collision && y < Math.min(left.y + left.height, right.y + right.height); y++) {
+      for (let x = Math.max(left.x, right.x); x < Math.min(left.x + left.width, right.x + right.width); x++) {
+        if (left.data[(y - left.y) * left.width + x - left.x] && right.data[(y - right.y) * right.width + x - right.x]) { collision = true; break; }
+      }
+    }
+    if (collision) errors.push(`${geometry.stickers[a].name} and ${geometry.stickers[b].name}: cut contours overlap or violate 0.08-inch clearance`);
+  }
   const w = STICKERPIX.width * 72, h = STICKERPIX.height * 72;
   const output = raster(svg(Math.round(STICKERPIX.width * 300), Math.round(STICKERPIX.height * 300), `0 0 ${w} ${h}`,
     `<rect width="${w}" height="${h}" fill="white"/>${body.join("")}`));
-  return { png: output.asPng(), report: { ...geometry, ok: errors.length === 0, errors, warnings, checks,
+  return { png: output.asPng(), footprints, report: { ...geometry, ok: errors.length === 0, errors, warnings, checks,
     previewDpi: 300, deviceJob: false, physicalCutVerified: false } };
 }
 
 // The official decoder emits absolute M/L/C/Z commands. Reject other syntax
 // instead of guessing how relative coordinates or arc radii should scale.
-function transformPath(value: string, sx: number, sy: number): string {
+function transformPath(value: string, sx: number, sy: number, expectedContours?: number): string {
   const token = /[MLCZ]|[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/g;
   assert(!value.replace(token, "").replace(/[\s,]/g, ""), "Unsupported decoded path commands");
   const parts = value.match(token) || [], output: string[] = [];
   assert(parts[0] === "M", "Cut path must start with M");
+  let open = false, drawn = false, contours = 0;
   for (let i = 0; i < parts.length;) {
     const command = parts[i++];
     assert(/^[MLCZ]$/.test(command), "Expected a decoded path command");
+    if (command === "M") { assert(!open, "Every cut contour must be explicitly closed with Z"); open = true; drawn = false; }
+    else { assert(open, "Cut command outside a contour"); if (command === "Z") { assert(drawn, "Empty cut contour"); open = false; contours++; } else drawn = true; }
     output.push(command);
     const count = command === "C" ? 6 : command === "Z" ? 0 : 2;
     for (let c = 0; c < count; c++) {
@@ -217,5 +290,7 @@ function transformPath(value: string, sx: number, sy: number): string {
       output.push(String(number));
     }
   }
+  assert(!open && contours > 0, "Every cut contour must be explicitly closed with Z");
+  assert(expectedContours === undefined || contours === expectedContours, "A cached kiss-cut border must contain exactly one closed contour");
   return output.join(" ");
 }

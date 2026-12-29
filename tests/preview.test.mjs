@@ -135,6 +135,44 @@ test("client preview is read-only and rejects cached print artwork from another 
   const print = structuredClone(image.GraphicContainer.Children[0]);
   print.Transform = structuredClone(image.Transform); print.LayerGraphic.LayerOutputType = 34;
   print.LayerGraphic.LayerFill.FillBitmap.ImageSourceUuid = "old-upload";
-  g.GraphicContainer.StickerizedGraphic.Cache = { Layers: [{ Transform: { A: 1, D: 1 }, LayerGraphic: { LayerOutputType: 32 } }, print] };
+  g.GraphicContainer.StickerizedGraphic.Cache = { Layers: [{ Transform: { A: 1, D: 1 }, LayerGraphic: { LayerOutputType: 32, LayerFill: { FillType: 1, FillSolidColor: "#FFFFFF" } } }, print] };
   await assert.rejects(client.previewStickerPix(f.canvas), /stale cached print artwork/);
+  print.LayerGraphic.LayerFill.FillBitmap.ImageSourceUuid = "image-uuid";
+  print.LayerGraphic.LayerStroke = { StrokeType: 1, StrokeWidth: 10 };
+  await assert.rejects(client.previewStickerPix(f.canvas), /cached stroke/);
+});
+
+test("preflight rejects incompatible intents, appearance and duplicate graphic identities", () => {
+  for (const mutate of [
+    f => { f.canvas.Artboards[0].Intent.FilterIds = ['F474']; },
+    f => { f.canvas.Artboards[0].ProjectTypes = ['F474']; },
+    f => { f.canvas.CanvasRootGraphic.GraphicContainer.Children[0].GraphicContainer.Children[0].GraphicContainer.Children[0].LayerGraphic.LayerFill.FillType = 1; },
+    f => { f.canvas.CanvasRootGraphic.GraphicContainer.Children[0].GraphicContainer.Children[0].GraphicContainer.Children[0].LayerGraphic.LayerStroke = { StrokeType: 1, StrokeWidth: 40, StrokeColor: '#00FF00' }; },
+    f => { f.canvas.CanvasRootGraphic.GraphicContainer.Children[0].GraphicId = f.canvas.CanvasRootGraphic.GraphicId; },
+  ]) {
+    const f = fixture(); mutate(f);
+    assert.equal(validateStickerPix(f.canvas).ok, false);
+    assert.throws(() => renderStickerPix(f.canvas, f.artwork));
+  }
+});
+
+test("preflight checks actual PNG resolution rather than trusting claimed dimensions", () => {
+  const f = fixture('M 0 0 L 200 0 L 200 300 L 0 300 Z');
+  f.artwork[0].png = new Resvg('<svg xmlns="http://www.w3.org/2000/svg" width="20" height="30"><rect width="20" height="30" fill="red"/></svg>').render().asPng();
+  const report = renderStickerPix(f.canvas, f.artwork).report;
+  assert.equal(report.ok, false);
+  assert.match(report.errors.join(), /dimensions differ/);
+  assert.match(report.warnings.join(), /actual print resolution/);
+});
+
+test("open contours and small extra cached cut loops cannot hide behind pixel overlap", () => {
+  const open = fixture('M 20 20 L 180 20 L 180 280 L 20 280');
+  assert.throws(() => renderStickerPix(open.canvas, open.artwork), /closed with Z/);
+  const f = fixture();
+  // Accurate rounded rectangular offset for this fixture's 0.288 point/pixel scale.
+  const r = 5.76, k = r * .5522847498307936, x = 51.84, y = 80.64;
+  const border = `M ${r} 0 L ${x} 0 C ${x+k} 0 ${x+r} ${r-k} ${x+r} ${r} L ${x+r} ${y} C ${x+r} ${y+k} ${x+k} ${y+r} ${x} ${y+r} L ${r} ${y+r} C ${r-k} ${y+r} 0 ${y+k} 0 ${y} L 0 ${r} C 0 ${r-k} ${r-k} 0 ${r} 0 Z`;
+  assert.equal(renderStickerPix(f.canvas, [{ ...f.artwork[0], cachedBorderPath: border }]).report.ok, true);
+  assert.throws(() => renderStickerPix(f.canvas, [{ ...f.artwork[0], cachedBorderPath: border + ' M -4 -4 L -2 -4 L -2 -2 L -4 -2 Z' }]), /exactly one closed contour/);
+  assert.throws(() => renderStickerPix(f.canvas, [{ ...f.artwork[0], cachedBorderPath: border.slice(0,-1) }]), /closed with Z/);
 });

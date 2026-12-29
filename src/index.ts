@@ -1,3 +1,4 @@
+import type { HandlerFs } from "toolcraft";
 import { createSDK } from "toolcraft/sdk";
 import { createRoot, root } from "./root.js";
 import { CricutCloudClient, type CricutClientOptions } from "./client.js";
@@ -11,7 +12,7 @@ export * from "./stickerpix.js";
 export * from "./nesting.js";
 export { renderStickerPix, type StickerPixArtwork } from "./preview.js";
 
-export function createCricutSDK(options: CricutClientOptions = {}) {
+export function createCricutSDK(options: CricutClientOptions & { fs?: HandlerFs } = {}) {
   const commands = createRoot(new CricutCloudClient(options));
-  return createSDK<typeof commands.__agentKitGroupTypeInfo>(commands);
+  return createSDK(commands, { fs: options.fs });
 }

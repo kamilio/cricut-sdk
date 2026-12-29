@@ -128,3 +128,62 @@ test('nest command resolves manifest paths and protects existing files', async (
     await assert.rejects(sdk.stickers.nest({ file, destination: join(dir, 'bad') }), /boolean/);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
+
+test('nest uses virtual cwd and manifest paths, writes binary proofs and preserves existing output', async () => {
+  const { createMemoryFuseFileSystem, readFuseFile, writeFuseFile } = await import('@poe-platform/safe-fs/core');
+  const { Shell } = await import('@poe-platform/safe-bash');
+  const { baseAgentCommands } = await import('@poe-platform/safe-bash/registry');
+  const { toolcraftCommands } = await import('toolcraft/safe-bash');
+  const { createRoot } = await import('../dist/index.js');
+  const fs = createMemoryFuseFileSystem();
+  const f = fixture([rectangle, rectangle]);
+  const client = new CricutCloudClient();
+  client.getStickerPixArtwork = async canvas => {
+    const ids = new Set(canvas.CanvasRootGraphic.GraphicContainer.Children.map(g => g.GraphicId));
+    return f.artwork.filter(a => ids.has(a.graphicId));
+  };
+  const shell = new Shell({ fs, cwd: '/', env: {} }).use(baseAgentCommands()).use(toolcraftCommands(createRoot(client)));
+  try {
+    assert.equal((await shell.exec('mkdir -p /work/manifests')).exitCode, 0);
+    await writeFuseFile(fs, '/work/source.pb', encodeCanvas(f.canvases[0]));
+    await writeFuseFile(fs, '/absolute.json', new TextEncoder().encode(JSON.stringify(decodeCanvas(encodeCanvas(f.canvases[1])))));
+    await writeFuseFile(fs, '/work/manifests/nest.json', new TextEncoder().encode(JSON.stringify({ sheets: ['../source.pb', '/absolute.json'], keepUpright: true })));
+    const command = 'cd /work; cricut stickers nest manifests/nest.json nested --output json';
+    const result = await shell.exec(command);
+    assert.equal(result.exitCode, 0, result.stderr);
+    assert.equal(JSON.parse(result.stdout).afterSheets, 2);
+    const bytes = await readFuseFile(fs, '/work/nested/sheet-1.pb');
+    assert.deepEqual(decodeCanvas(bytes), decodeCanvas(encodeCanvas(f.canvases[0])));
+    assert.equal(Buffer.from(await readFuseFile(fs, '/work/nested/sheet-1.png')).subarray(1, 4).toString(), 'PNG');
+    const repeated = await shell.exec(command);
+    assert.notEqual(repeated.exitCode, 0);
+    assert.match(repeated.stderr, /exist/i);
+    assert.deepEqual(await readFuseFile(fs, '/work/nested/sheet-1.pb'), bytes);
+  } finally { await shell.dispose(); await fs.destroy(); }
+});
+
+test('headless clients reject contour-dependent checks and saves before fetching artwork or writing', async () => {
+  const f = fixture([rectangle, rectangle], .5, .5);
+  const canvas = f.canvases[0];
+  const calls = [];
+  const client = new CricutCloudClient({ allowNativeHelper: false, getAuth: () => ({ accessToken: 'fixture' }), fetch: async (_url, init) => {
+    calls.push(init.method); return Response.json({ canvasId: 'new' });
+  } });
+  assert.equal((await client.checkStickerPix(canvas)).ok, true);
+  await client.createCanvas(canvas);
+  assert.deepEqual(calls, ['POST']);
+  calls.length = 0;
+  const original = structuredClone(canvas);
+  const [a, b] = canvas.CanvasRootGraphic.GraphicContainer.Children;
+  b.Transform = structuredClone(a.Transform);
+  assert.equal(validateStickerPix(canvas).geometryOk, true);
+  assert(validateStickerPix(canvas).overlappingBounds.length);
+  for (const operation of [
+    () => client.checkStickerPix(canvas),
+    () => client.createCanvas(canvas),
+    () => client.updateCanvas('saved', canvas, original),
+    () => client.previewStickerPix(original),
+  ]) await assert.rejects(operation(), /Contour proof requires the native path helper/);
+  await assert.rejects(client.cutPaths(['encoded'], 'parse'), /Native path operations are disabled/);
+  assert.deepEqual(calls, []);
+});

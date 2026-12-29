@@ -20,7 +20,7 @@ TypeScript ──┘           │
 
 ## Install from this repository
 
-Requires Node 22 or later.
+Requires Node 22.13 or later.
 
 ```sh
 npm ci
@@ -467,3 +467,86 @@ artwork (825 source layers). All decoded native fields survived round trips,
 including Create Sticker borders, cut modes and cached paths. Two reference
 images with differing print/cut bounds and bitmap offsets were compared with SDK
 placement: decoded cut paths, bitmap metadata and physical scale matched.
+
+## Private ChatGPT MCP
+
+The same SDK can run behind Toolcraft OAuth as one Node process on a Linux server. The connection is
+private and requires the owner's connection key. It is not a public directory app.
+
+```mermaid
+flowchart LR
+    ChatGPT --> OAuth[Private OAuth]
+    OAuth --> Tools[Toolcraft MCP]
+    Tools --> Workspace[Owner's in-memory SafeFS and safe-bash]
+    Workspace --> Images[ImageMagick Wasm]
+    Workspace --> Client[Cricut SDK]
+    Client --> Cloud[Cricut API]
+    OAuth --> Storage[SQLite with encrypted credentials on persistent disk]
+    Client --> Storage
+    Workspace -->|Graceful shutdown| Archive[Encrypted ZIP on persistent disk]
+    Archive -->|Startup restore| Workspace
+```
+
+`workspace__exec` runs the CLI and image tools. `workspace__import` accepts ChatGPT
+attachments, `workspace__read` returns text or image previews, and
+`workspace__export` creates a download link valid for 10 minutes. Anyone holding
+that unguessable link can download the exported file until it expires. Imports
+are restricted to HTTPS ChatGPT attachment hosts and 20 MiB. Downloads never
+forward Cricut credentials.
+
+The owner shares one workspace across chats. Files, cwd and shell variables stay in
+memory between calls and HTTP reconnects. On SIGTERM or SIGINT the server drains
+requests, saves an AES-256-GCM encrypted ZIP, and exits. Startup restores the ZIP
+from `DATA_DIR`. The checkpoint expires after 30 days. There is no per-operation
+checkpoint. Crashes and forced termination can lose changes since the last save.
+Use separate directories for unrelated work and export important files. The
+workspace retains at most 128 MiB. OAuth records and renewable Cricut credentials
+are committed immediately to SQLite on the persistent disk.
+Disconnecting a ChatGPT OAuth grant does not delete the separately provisioned
+owner account. Keep the encryption key stable and run only one server process for
+this account. The workspace key is derived separately from the OAuth storage key.
+The ZIP survives process replacement on the same disk. A different server needs
+a copy of the checkpoint and the same key. Off-server upload is not configured.
+
+The SDK defaults to disk. `createCricutSDK({ fs })` accepts a Toolcraft filesystem
+adapter. Binary operations require `readBytes`, and sheet creation and nesting
+require `mkdir` and `rm`. Nesting resolves relative sheet paths from the manifest
+directory within that adapter. Hosted commands use SafeFS memory and have no host
+filesystem or general network capability. Auth login, proprietary path operations,
+`stickers preview`, `stickers nest`, and host-inspecting `native status` stay local.
+Static `api schema` metadata remains available. The hosted client sets
+`allowNativeHelper: false` (the SDK default is true). Geometry checks, image uploads
+and cloud project operations work remotely for sheets with separated sticker
+bounds. Checks and cloud saves reject overlapping bounds that need contour proof,
+before fetching artwork or writing cloud data. ImageMagick previews remain available;
+they do not prove cut outlines. Canvas updates require `--expected original.pb`,
+reject stale edits and verify the saved result, but are not atomic on Cricut's API.
+Printing, calibration and cutting remain in Design Space.
+
+The packaged [Cricut skill](skills/cricut/SKILL.md) is also served as MCP instructions
+and an authenticated skill resource.
+
+Start with Node 22.13+ using `npm start`. Set `PUBLIC_URL` to the HTTPS `/mcp` URL,
+`DATA_DIR` to persistent private storage, `OAUTH_STORAGE_KEY` to a base64 32-byte
+random key, and `CONNECTION_KEY_SHA256` to the SHA-256 hex digest of a separate
+random connection key. Enter the connection key only in the OAuth login page.
+Provision a fresh, independently issued renewable session through standard input to
+`node dist/provision.js`. Do not put Cricut credentials in shell arguments,
+workspace files or tool parameters. Do not provision the desktop app's refresh
+session: the host renews only its separately stored credentials and never falls
+back to desktop or local CLI sessions. Reprovision only when the stored login has
+been revoked or cannot renew.
+
+For a personal VPS, use systemd and Caddy. No Docker or separate database process
+is needed, and apps share the server's memory without fixed per-app allocations.
+Build the checkout in `/opt/cricut-mcp`, create the `cricut-mcp` system user, put
+the environment settings in a root-readable `/etc/cricut-mcp.env` (mode 0600),
+and install [the systemd unit](deploy/cricut-mcp.service). It uses
+`/var/lib/cricut-mcp` for persistent state and gives shutdown three minutes to
+finish. Provision the account before starting the service. Keep the service
+stopped when running the provisioning command against its SQLite database.
+
+The server binds to `127.0.0.1:8080` by default. Point a domain at the VPS and
+configure Caddy with `reverse_proxy 127.0.0.1:8080`. Set `PUBLIC_URL` to that
+domain's HTTPS `/mcp` URL. Caddy manages TLS. Give other apps their own local
+ports and persistent directories.

@@ -11,3 +11,5 @@ node_modules/
 .cricut-sdk-session-*
 .cricut-session.json
 .cricut-test-*/
+.cricut-mcp-*
+out/

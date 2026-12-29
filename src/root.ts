@@ -1,7 +1,6 @@
-import { defineCommand, defineGroup, S } from "toolcraft";
+import { defineCommand, defineGroup, S, type HandlerFs } from "toolcraft";
 import assert from "node:assert/strict";
-import { readFile, writeFile, mkdir, rm } from "node:fs/promises";
-import { basename, dirname, extname, join, resolve } from "node:path";
+import { basename, dirname, extname, join, isAbsolute } from "node:path";
 import { authStatus, login, saveSession } from "./auth.js";
 import { CricutCloudClient, projectUrl } from "./client.js";
 import { apiMap } from "./api-map.js";
@@ -12,57 +11,62 @@ import { nestStickerPixSheets } from "./nesting.js";
 
 const id = S.String({ minLength: 1 });
 const file = S.String({ description: "Local file path", minLength: 1 });
-const canvasFile = async (path: string): Promise<Canvas> => extname(path) === ".json" ? JSON.parse(await readFile(path, "utf8")) : decodeCanvas(await readFile(path));
+async function canvasFile(path: string, fs: HandlerFs): Promise<Canvas> {
+  if (extname(path) === ".json") return JSON.parse(await fs.readFile(path, "utf8"));
+  assert(fs.readBytes, "The filesystem adapter must support binary reads");
+  return decodeCanvas(await fs.readBytes(path));
+}
 
 export function createRoot(client = new CricutCloudClient()) {
   return defineGroup({ name: "cricut", description: "Cricut Design Space cloud projects and Print Then Cut artwork", children: [
     defineGroup({ name: "stickers", description: "Build and check StickerPix Print + Cut sheets without the desktop app", children: [
       defineCommand({ name: "requirements", description: "Show verified StickerPix sheet limits and conservative placement clearances", params: S.Object({}), handler: async () => STICKERPIX }),
-      defineCommand({ name: "layout", description: "Pack outer cut sizes in inches, trying quarter-turns and multiple arrangements without shrinking", positional: ["file"], params: S.Object({ file }), handler: async ({ params }) => layoutStickerPix(JSON.parse(await readFile(params.file, "utf8"))) }),
-      defineCommand({ name: "check", description: "Check native SDK StickerPix sheet geometry, borders, spacing and print resolution", positional: ["file"], params: S.Object({ file }), handler: async ({ params }) => {
-        return client.checkStickerPix(await canvasFile(params.file));
+      defineCommand({ name: "layout", description: "Pack outer cut sizes in inches, trying quarter-turns and multiple arrangements without shrinking", positional: ["file"], params: S.Object({ file }), handler: async ({ params, fs }) => layoutStickerPix(JSON.parse(await fs.readFile(params.file, "utf8"))) }),
+      defineCommand({ name: "check", description: "Check native SDK StickerPix sheet geometry, borders, spacing and print resolution", positional: ["file"], params: S.Object({ file }), handler: async ({ params, fs }) => {
+        return client.checkStickerPix(await canvasFile(params.file, fs));
       } }),
-      defineCommand({ name: "nest", description: "Pack existing sheets by cut contours without resizing, verify clearance and write new local sheets and proofs", positional: ["file", "destination"], params: S.Object({ file, destination: file }), handler: async ({ params }) => {
-        const manifest = JSON.parse(await readFile(params.file, "utf8"));
+      defineCommand({ name: "nest", description: "Pack existing sheets by cut contours without resizing, verify clearance and write new local sheets and proofs", positional: ["file", "destination"], params: S.Object({ file, destination: file }), handler: async ({ params, fs }) => {
+        const manifest = JSON.parse(await fs.readFile(params.file, "utf8"));
         assert(Array.isArray(manifest.sheets) && manifest.sheets.length && manifest.sheets.every((p: unknown) => typeof p === "string" && p.length), "Manifest needs native sheet file paths");
         assert(manifest.keepUpright === undefined || typeof manifest.keepUpright === "boolean", "keepUpright must be boolean");
         const canvases = [], artwork = [];
         for (const path of manifest.sheets) {
-          const canvas = await canvasFile(resolve(dirname(params.file), path));
+          const canvas = await canvasFile(isAbsolute(path) ? path : join(dirname(params.file), path), fs);
           canvases.push(canvas); artwork.push(...await client.getStickerPixArtwork(canvas));
         }
         const result = nestStickerPixSheets(canvases, artwork, manifest.keepUpright ?? false);
-        await mkdir(params.destination);
+        assert(fs.mkdir && fs.rm, "The filesystem adapter must support directories");
+        await fs.mkdir(params.destination);
         try {
           const sheets = [];
           for (const [index, canvas] of result.canvases.entries()) {
             const path = join(params.destination, `sheet-${index + 1}.pb`), preview = join(params.destination, `sheet-${index + 1}.png`);
-            await writeFile(path, encodeCanvas(canvas), { flag: "wx" });
-            await writeFile(preview, result.previews[index], { flag: "wx" });
+            await fs.writeFile(path, encodeCanvas(canvas), { flag: "wx" });
+            await fs.writeFile(preview, result.previews[index], { flag: "wx" });
             sheets.push({ file: path, preview, report: result.reports[index] });
           }
           const { canvases: _, previews: __, reports: ___, ...summary } = result;
           return { ...summary, sheets };
-        } catch (error) { await rm(params.destination, { recursive: true }); throw error; }
+        } catch (error) { await fs.rm(params.destination, { recursive: true }); throw error; }
       } }),
-      defineCommand({ name: "preview", description: "Read print artwork and cut paths, reject mismatches and write a 300 DPI layout proof PNG; no printing or app automation", positional: ["file", "destination"], params: S.Object({ file, destination: file }), handler: async ({ params }) => {
-        const result = await client.previewStickerPix(await canvasFile(params.file));
+      defineCommand({ name: "preview", description: "Read print artwork and cut paths, reject mismatches and write a 300 DPI layout proof PNG; no printing or app automation", positional: ["file", "destination"], params: S.Object({ file, destination: file }), handler: async ({ params, fs }) => {
+        const result = await client.previewStickerPix(await canvasFile(params.file, fs));
         assert(result.report.ok, result.report.errors.join("; "));
-        await writeFile(params.destination, result.png, { flag: "wx" });
+        await fs.writeFile(params.destination, result.png, { flag: "wx" });
         return { output: params.destination, ...result.report };
       } }),
       defineCommand({ name: "replace", description: "Replace one sticker by graphic ID, clear its old outline and save a new native file; largest outer side includes the border", positional: ["file", "destination"], params: S.Object({ file, destination: file,
         graphicId: id, imageId: S.Number({ jsonType: "integer" }), imageUuid: id, name: id,
-        maxSize: S.Number({ exclusiveMinimum: 0, description: "Largest outer cut side in inches, including border" }) }), handler: async ({ params }) => {
-        const canvas = await canvasFile(params.file), auth = await client.getAuth();
+        maxSize: S.Number({ exclusiveMinimum: 0, description: "Largest outer cut side in inches, including border" }) }), handler: async ({ params, fs }) => {
+        const canvas = await canvasFile(params.file, fs), auth = await client.getAuth();
         assert(auth.userUuid, "The owning user UUID is required");
         const result = replaceStickerPixImage(canvas, params.graphicId, { name: params.name,
           image: await client.getImage(params.imageId, params.imageUuid), maxSize: params.maxSize }, auth.userUuid);
-        await writeFile(params.destination, encodeCanvas(result), { flag: "wx" });
+        await fs.writeFile(params.destination, encodeCanvas(result), { flag: "wx" });
         return { output: params.destination, ...validateStickerPix(result) };
       } }),
-      defineCommand({ name: "build", description: "Build native sheets from a manifest of uploaded images into a new directory; does not save cloud projects or print", positional: ["file", "destination"], params: S.Object({ file, destination: file }), handler: async ({ params }) => {
-        const manifest = JSON.parse(await readFile(params.file, "utf8"));
+      defineCommand({ name: "build", description: "Build native sheets from a manifest of uploaded images into a new directory; does not save cloud projects or print", positional: ["file", "destination"], params: S.Object({ file, destination: file }), handler: async ({ params, fs }) => {
+        const manifest = JSON.parse(await fs.readFile(params.file, "utf8"));
         assert(typeof manifest.name === "string" && manifest.name.trim() && Array.isArray(manifest.images) && manifest.images.length, "Manifest needs name and images");
         // Validate sizes before network reads or creating output files.
         layoutStickerPix(manifest.images.map((item: import("./stickerpix.js").StickerLayoutItem) => ({ ...item, width: item.width + 2 * STICKERPIX.border, height: item.height + 2 * STICKERPIX.border })));
@@ -71,16 +75,17 @@ export function createRoot(client = new CricutCloudClient()) {
         const items = [];
         for (const item of manifest.images) items.push({ name: item.name, width: item.width, height: item.height, image: await client.getImage(item.imageId, item.imageUuid), keepUpright: item.keepUpright, locked: item.locked });
         const canvases = createStickerPixSheets(manifest.name, items, auth.userUuid);
-        await mkdir(params.destination);
+        assert(fs.mkdir && fs.rm, "The filesystem adapter must support directories");
+        await fs.mkdir(params.destination);
         try {
           const sheets = [];
           for (const [index, canvas] of canvases.entries()) {
             const path = join(params.destination, `sheet-${index + 1}.pb`);
-            await writeFile(path, encodeCanvas(canvas), { flag: "wx" });
+            await fs.writeFile(path, encodeCanvas(canvas), { flag: "wx" });
             sheets.push({ file: path, name: canvas.CanvasName, ...validateStickerPix(canvas) });
           }
           return { sheets };
-        } catch (error) { await rm(params.destination, { recursive: true }); throw error; }
+        } catch (error) { await fs.rm(params.destination, { recursive: true }); throw error; }
       } }),
     ] }),
     defineGroup({ name: "api", description: "Inspect the discovered API and native schema", children: [
@@ -98,16 +103,19 @@ export function createRoot(client = new CricutCloudClient()) {
     defineGroup({ name: "canvases", description: "Read, save, and verify native canvases", children: [
       defineCommand({ name: "delete", description: "Delete the specified saved canvas", positional: ["id"], params: S.Object({ id }), handler: async ({ params }) => { await client.deleteCanvas(params.id); return { canvasId: params.id, deleted: true }; } }),
       defineCommand({ name: "list", description: "List a page of saved canvases", params: S.Object({ start: S.Optional(S.String()) }), handler: async ({ params }) => client.listCanvases(params.start) }),
-      defineCommand({ name: "get", description: "Read a native canvas as JSON or save its binary", positional: ["id"], params: S.Object({ id, destination: S.Optional(file) }), handler: async ({ params }) => { if (params.destination) { await writeFile(params.destination, await client.getCanvasBytes(params.id), { flag: "wx" }); return { output: params.destination }; } return client.getCanvas(params.id); } }),
-      defineCommand({ name: "create", description: "Create a new project from native JSON or Protobuf", positional: ["file"], params: S.Object({ file }), handler: async ({ params }) => client.createCanvas(await canvasFile(params.file)) }),
-      defineCommand({ name: "update", description: "Reject stale edits using the original file, then verify the saved result; Cricut does not provide atomic updates", positional: ["id", "file"], params: S.Object({ id, file, expected: S.String({ minLength: 1, description: "Original native canvas file fetched before editing" }) }), handler: async ({ params }) => client.updateCanvas(params.id, await canvasFile(params.file), await canvasFile(params.expected)) }),
-      defineCommand({ name: "verify", description: "Compare a saved canvas with a local native file", positional: ["id", "file"], params: S.Object({ id, file }), handler: async ({ params }) => client.verifyCanvas(params.id, await canvasFile(params.file)) }),
-      defineCommand({ name: "preview", description: "Set the canvas preview image", positional: ["id", "file"], params: S.Object({ id, file }), handler: async ({ params }) => { await client.setPreview(params.id, new Blob([await readFile(params.file)], { type: /\.jpe?g$/i.test(params.file) ? "image/jpeg" : "image/png" })); return { canvasId: params.id }; } })
+      defineCommand({ name: "get", description: "Read a native canvas as JSON or save its binary", positional: ["id"], params: S.Object({ id, destination: S.Optional(file) }), handler: async ({ params, fs }) => { if (params.destination) { await fs.writeFile(params.destination, await client.getCanvasBytes(params.id), { flag: "wx" }); return { output: params.destination }; } return client.getCanvas(params.id); } }),
+      defineCommand({ name: "create", description: "Create a new project from native JSON or Protobuf", positional: ["file"], params: S.Object({ file }), handler: async ({ params, fs }) => client.createCanvas(await canvasFile(params.file, fs)) }),
+      defineCommand({ name: "update", description: "Reject stale edits using the original file, then verify the saved result; Cricut does not provide atomic updates", positional: ["id", "file"], params: S.Object({ id, file, expected: S.String({ minLength: 1, description: "Original native canvas file fetched before editing" }) }), handler: async ({ params, fs }) => client.updateCanvas(params.id, await canvasFile(params.file, fs), await canvasFile(params.expected, fs)) }),
+      defineCommand({ name: "verify", description: "Compare a saved canvas with a local native file", positional: ["id", "file"], params: S.Object({ id, file }), handler: async ({ params, fs }) => client.verifyCanvas(params.id, await canvasFile(params.file, fs)) }),
+      defineCommand({ name: "preview", description: "Set the canvas preview image", positional: ["id", "file"], params: S.Object({ id, file }), handler: async ({ params, fs }) => { assert(fs.readBytes, "The filesystem adapter must support binary reads"); await client.setPreview(params.id, new Blob([Uint8Array.from(await fs.readBytes(params.file))], { type: /\.jpe?g$/i.test(params.file) ? "image/jpeg" : "image/png" })); return { canvasId: params.id }; } })
     ] }),
     defineGroup({ name: "images", description: "Upload and inspect Print Then Cut artwork", children: [
       defineCommand({ name: "delete", description: "Remove an uploaded image from the library and delete its native file", params: S.Object({ id: S.Number({ jsonType: "integer", maximum: -1 }), uuid: id }), handler: async ({ params }) => { await client.deleteImage(params.id, params.uuid); return { imageId: params.id, deleted: true }; } }),
-      defineCommand({ name: "upload", description: "Upload a transparent PNG as a Print Then Cut image", positional: ["file"], params: S.Object({ file, name: S.Optional(S.String()) }), handler: async ({ params }) => client.uploadImage(new Blob([await readFile(params.file)], { type: "image/png" }), params.name || basename(params.file)) }),
-      defineCommand({ name: "get", description: "Read uploaded native image data; negative image IDs are valid", params: S.Object({ id: S.Number({ jsonType: "integer" }), uuid: id, destination: S.Optional(file) }), handler: async ({ params }) => { if (params.destination) { await writeFile(params.destination, await client.getImageBytes(params.id, params.uuid), { flag: "wx" }); return { output: params.destination }; } return client.getImage(params.id, params.uuid); } })
+      defineCommand({ name: "upload", description: "Upload a transparent PNG as a Print Then Cut image", positional: ["file"], params: S.Object({ file, name: S.Optional(S.String()) }), handler: async ({ params, fs }) => {
+        assert(fs.readBytes, "The filesystem adapter must support binary reads");
+        return client.uploadImage(new Blob([Uint8Array.from(await fs.readBytes(params.file))], { type: "image/png" }), params.name || basename(params.file));
+      } }),
+      defineCommand({ name: "get", description: "Read uploaded native image data; negative image IDs are valid", params: S.Object({ id: S.Number({ jsonType: "integer" }), uuid: id, destination: S.Optional(file) }), handler: async ({ params, fs }) => { if (params.destination) { await fs.writeFile(params.destination, await client.getImageBytes(params.id, params.uuid), { flag: "wx" }); return { output: params.destination }; } return client.getImage(params.id, params.uuid); } })
     ] }),
     defineGroup({ name: "projects", description: "Look up saved projects and opening links", children: [
       defineCommand({ name: "delete", description: "Remove the specified project from My Stuff", positional: ["id"], params: S.Object({ id }), handler: async ({ params }) => { await client.deleteProject(params.id); return { projectId: params.id, deleted: true }; } }),
@@ -116,16 +124,16 @@ export function createRoot(client = new CricutCloudClient()) {
       defineCommand({ name: "link", description: "Produce an opening link without launching the app", positional: ["id"], params: S.Object({ id }), handler: async ({ params }) => ({ url: projectUrl(params.id) }) })
     ] }),
     defineGroup({ name: "paths", description: "Encrypt or decode authored paths using the installed Cricut path helper", children: [
-      ...(["encrypt", "parse"] as const).map(operation => defineCommand({ name: operation, description: `${operation} a JSON array of path strings`, positional: ["file"], params: S.Object({ file, destination: S.Optional(file) }), handler: async ({ params }) => {
-        const paths = await client.cutPaths(JSON.parse(await readFile(params.file, "utf8")), operation);
-        if (params.destination) { await writeFile(params.destination, JSON.stringify(paths, null, 2), { flag: "wx" }); return { output: params.destination }; }
+      ...(["encrypt", "parse"] as const).map(operation => defineCommand({ name: operation, description: `${operation} a JSON array of path strings`, positional: ["file"], params: S.Object({ file, destination: S.Optional(file) }), handler: async ({ params, fs }) => {
+        const paths = await client.cutPaths(JSON.parse(await fs.readFile(params.file, "utf8")), operation);
+        if (params.destination) { await fs.writeFile(params.destination, JSON.stringify(paths, null, 2), { flag: "wx" }); return { output: params.destination }; }
         return paths;
       } }))
     ] }),
     defineGroup({ name: "native", description: "Convert native files locally without Design Space installed", children: [
       defineCommand({ name: "status", description: "Report native schema, installed helper version and direct-device support without launching the app", params: S.Object({}), handler: async () => nativeCompatibility() }),
-      defineCommand({ name: "encode", description: "Encode canvas JSON as Cricut Protobuf", positional: ["file", "destination"], params: S.Object({ file, destination: file }), handler: async ({ params }) => { await writeFile(params.destination, encodeCanvas(JSON.parse(await readFile(params.file, "utf8"))), { flag: "wx" }); return { output: params.destination }; } }),
-      defineCommand({ name: "decode", description: "Decode native canvas Protobuf", positional: ["file"], params: S.Object({ file, destination: S.Optional(file) }), handler: async ({ params }) => { const value = decodeCanvas(await readFile(params.file)); if (params.destination) { await writeFile(params.destination, JSON.stringify(value, null, 2), { flag: "wx" }); return { output: params.destination }; } return value; } })
+      defineCommand({ name: "encode", description: "Encode canvas JSON as Cricut Protobuf", positional: ["file", "destination"], params: S.Object({ file, destination: file }), handler: async ({ params, fs }) => { await fs.writeFile(params.destination, encodeCanvas(JSON.parse(await fs.readFile(params.file, "utf8"))), { flag: "wx" }); return { output: params.destination }; } }),
+      defineCommand({ name: "decode", description: "Decode native canvas Protobuf", positional: ["file"], params: S.Object({ file, destination: S.Optional(file) }), handler: async ({ params, fs }) => { assert(fs.readBytes, "The filesystem adapter must support binary reads"); const value = decodeCanvas(await fs.readBytes(params.file)); if (params.destination) { await fs.writeFile(params.destination, JSON.stringify(value, null, 2), { flag: "wx" }); return { output: params.destination }; } return value; } })
     ] })
   ] });
 }

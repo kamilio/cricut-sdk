@@ -11,7 +11,7 @@ import type { Canvas, CanvasPage, CricutAuth, ImageBody, ImageUpload, NativeReco
 export const CRICUT_API_URL = "https://apis.cricut.com";
 export const CANVAS_MEDIA_TYPE = "application/vnd.cricut.canvas-v5+protobuf";
 export const IMAGE_MEDIA_TYPE = "application/vnd.cricut.image-v5+protobuf";
-export type CricutClientOptions = { getAuth?: () => Promise<CricutAuth> | CricutAuth; fetch?: typeof fetch; clientVersion?: string; timeoutMs?: number };
+export type CricutClientOptions = { getAuth?: () => Promise<CricutAuth> | CricutAuth; fetch?: typeof fetch; clientVersion?: string; timeoutMs?: number; allowNativeHelper?: boolean };
 const segment = (value: string | number) => {
   assert((typeof value === "string" && value.trim() && value !== "." && value !== "..") ||
     (typeof value === "number" && Number.isSafeInteger(value)), "A nonempty resource ID is required");
@@ -30,11 +30,13 @@ export class CricutCloudClient {
   private readonly fetcher: typeof fetch;
   private readonly clientVersion: string;
   private readonly timeoutMs: number;
+  private readonly allowNativeHelper: boolean;
   constructor(options: CricutClientOptions = {}) {
     this.getAuth = options.getAuth || resolveAuth;
     this.fetcher = options.fetch || fetch;
     this.clientVersion = options.clientVersion || "10.16.114";
     this.timeoutMs = options.timeoutMs ?? 30000;
+    this.allowNativeHelper = options.allowNativeHelper ?? true;
     assert(Number.isSafeInteger(this.timeoutMs) && this.timeoutMs > 0, "timeoutMs must be a positive integer");
   }
 
@@ -71,6 +73,7 @@ export class CricutCloudClient {
     return (await this.request(`/canvas/v5/canvases${start === undefined ? "" : `?start=${segment(start)}`}`)).json();
   }
   async cutPaths(paths: string[], operation: "encrypt" | "parse"): Promise<string[]> {
+    assert(this.allowNativeHelper, "Native path operations are disabled in this client");
     const auth = await this.getAuth();
     let userId: unknown;
     try { userId = JSON.parse(Buffer.from(auth.accessToken.split(".")[1], "base64url").toString())["https://apis.cricut.com/claims/cricut-user-id"]; }
@@ -191,6 +194,7 @@ export class CricutCloudClient {
   }
   /** Fetch exact native bitmap references and decode paths without modifying cloud data. */
   async getStickerPixArtwork(canvas: Canvas): Promise<StickerPixArtwork[]> {
+    assert(this.allowNativeHelper, "Contour proof requires the native path helper and is unavailable in this client; use separated sticker bounds or the local SDK with Design Space installed");
     const geometry = validateStickerPix(canvas);
     assert(geometry.geometryOk, geometry.errors.join("; "));
     const entries: StickerPixArtwork[] = [], encoded: string[] = [];

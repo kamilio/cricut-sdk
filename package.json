@@ -29,23 +29,27 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "skills"
   ],
   "scripts": {
     "build": "tsc",
     "check": "tsc --noEmit",
     "test": "npm run build && npm run test:types && node --test tests/*.test.mjs",
     "prepare": "npm run build",
-    "test:types": "tsc --noEmit --strict --module NodeNext --target ES2022 --skipLibCheck tests/types.ts"
+    "test:types": "tsc --noEmit --strict --module NodeNext --target ES2022 --skipLibCheck tests/types.ts",
+    "start": "node dist/serve.js"
   },
   "dependencies": {
+    "@poe-platform/safe-bash": "1.0.1109",
+    "@poe-platform/safe-fs": "1.0.1109",
     "@resvg/resvg-js": "^2.6.2",
     "classic-level": "^3.0.0",
     "dotenv": "^17.2.1",
     "jpeg-js": "^0.4.4",
     "pngjs": "^7.0.0",
     "protobufjs": "^8.8.0",
-    "toolcraft": "^0.0.84"
+    "toolcraft": "1.0.23"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
@@ -53,7 +57,7 @@
     "typescript": "^5.8.3"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=22.13"
   },
   "license": "MIT"
 }

@@ -1,22 +1,24 @@
 # Cricut SDK and CLI
 
 An unofficial TypeScript SDK and `cricut` command for Design Space cloud canvases,
-uploaded Print Then Cut images and native Protobuf files. It does not drive a cutter
-or select blade, material, pressure, mirroring or mat settings.
+uploaded Print Then Cut images and native Protobuf files.
 
-StickerPix Print + Cut sheet creation, smart placement, native kiss-cut borders,
-validation, and cloud saves work from the CLI/SDK with Design Space closed.
-**Direct Bluetooth printing/cutting is not implemented.** StickerPix uses a separate
-encrypted device protocol. A saved cloud project is not a submitted printer job.
-The current device workflow still uses Design Space to send the job. Physical
-alignment and cut depth require testing on an actual StickerPix.
+The supported workflow is **agent prepares the project, phone prints and cuts**.
+The agent uses the CLI/SDK to build StickerPix Print + Cut sheets, optimize
+placement, check artwork and cut outlines, and save verified cloud projects.
+You open the saved project in the Cricut app on your phone, connect to the machine,
+and print and cut. Agent work requires no computer use or connected Cricut.
 
 ```text
-cricut CLI ──┐
-             ├── CricutCloudClient ── Cricut cloud API
-TypeScript ──┘           │
-                        └── native Protobuf encode/decode
+Agent → CLI/SDK → build → check/proof → save and verify
+                                              ↓
+                                       Cricut cloud project
+                                              ↓
+                                  Phone app → machine → print/cut
 ```
+
+Direct device control is outside this SDK's scope. Machine connection, media
+selection and print/cut execution belong to the phone app.
 
 ## Install from this repository
 
@@ -244,25 +246,22 @@ const { png, report } = await client.previewStickerPix(revised)
 by a native image. The CDN request never carries the account token. The
 command-shaped SDK exposes `sdk.stickers.replace()` and `sdk.stickers.preview()`.
 
-### Direct-device boundary
+### Phone handoff
 
-Inspection of Design Space 10.16.114 confirms that its Gemini device path uses
-an encrypted session and a combined print/cut job. The 4 × 7 job requires media
-size `5013`, media type `2030`, a **1200 × 2100 JPEG no larger than 1 MiB**, and
-separate **PLT cutting instructions**. A canvas `.pb` or its preview PNG cannot
-be sent directly as that job. The app rejects 4 × 6 media for print/cut jobs.
+1. The agent builds the sheet and checks its actual artwork, outlines, dimensions
+   and spacing with `stickers preview`.
+2. The agent saves the native sheet with `canvases create` or a guarded
+   `canvases update`, then confirms it with `canvases verify`.
+3. You open the saved project in the Cricut app on your phone using the same
+   Cricut account, connect to your StickerPix Print + Cut machine, and print/cut.
 
-```text
-CLI/SDK → native sheet → cloud project       implemented
-                         ↓
-                Design Space → device       current printing path
-CLI/SDK → encrypted device job → device      not implemented
-```
+The handoff is the saved native cloud project. The preview PNG is a layout proof.
+`projects link PROJECT_ID` supplies a project link when the project ID is known.
+Canvas UUIDs and project IDs are different identifiers.
 
-Direct operation still needs a transport, device handshake, coordinated raster
-and cut-data generation, and job/status handling. These have not been verified
-on hardware. In particular, a successful app preview does not verify physical
-alignment, kiss-cut depth or backing preservation.
+No machine needs to be connected to the agent's computer. SDK preparation and
+cloud verification can finish independently of the phone's print/cut step.
+Physical alignment and cut depth are checked when running the job on the machine.
 
 ## General cloud commands
 
@@ -409,7 +408,8 @@ Set `CRICUT_PATH_OPERATION` to its actual executable path elsewhere. The executa
 is supplied by Cricut and is not bundled in this package.
 
 `cricut native status --output json` reports the installed helper path, app
-version, native schema version and direct-device capability. The helper was tested
+version and native schema version. `directDeviceSupported: false` reflects the
+phone handoff workflow and is not a missing requirement. The helper was tested
 with Design Space 10.16.114. A known different version is rejected before path
 operations. An unidentifiable custom helper is reported as unverified. Protobuf
 encoding/decoding does not require the helper or an app installation.

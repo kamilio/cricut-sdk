@@ -14,7 +14,7 @@ export const STICKERPIX = Object.freeze({
 const artboardPath = "M 0,0 L 0,481.8888 L 272.124,481.8888 L 272.124,0 Z";
 const epsilon = 1e-7;
 type Rect = { x: number; y: number; width: number; height: number };
-export type StickerPlacement = Rect & { index: number };
+export type StickerPlacement = Rect & { index: number; rotation: 0 | 90 };
 export type StickerPixItem = { name: string; image: ImageBody; width: number; height: number };
 
 function positive(value: number): boolean { return Number.isFinite(value) && value > 0; }
@@ -44,37 +44,39 @@ function intersects(a: Rect, b: Rect): boolean {
     a.y < b.y + b.height - epsilon && a.y + a.height > b.y + epsilon;
 }
 
-/** Pack OUTER cut bounds in inches, without rotating or shrinking artwork. */
+/** Pack OUTER cut bounds in inches. Quarter-turns are allowed; sizes never shrink. */
 export function layoutStickerPix(items: { width: number; height: number }[]): StickerPlacement[][] {
   assert(Array.isArray(items) && items.length > 0, "Supply at least one sticker");
   const width = STICKERPIX.width - 2 * STICKERPIX.inset;
   const height = STICKERPIX.height - 2 * STICKERPIX.inset;
   for (const [i, item] of items.entries()) {
     assert(positive(item.width) && positive(item.height), `Sticker ${i}: size must be positive finite inches`);
-    assert(item.width <= width + epsilon && item.height <= height + epsilon, `Sticker ${i} does not fit the StickerPix cut area`);
+    assert((item.width <= width + epsilon && item.height <= height + epsilon) ||
+      (item.height <= width + epsilon && item.width <= height + epsilon), `Sticker ${i} does not fit the StickerPix cut area`);
   }
-  // Try two stable orders. MaxRects preserves gaps even when shapes fill cavities
-  // left by earlier placements. Bounding boxes deliberately overestimate contours.
-  const pack = (order: number[]) => {
+  // Compare orders and fit heuristics, including a baseline without rotation.
+  // Bounding boxes deliberately overestimate contours to preserve cut clearance.
+  const pack = (order: number[], rotate: boolean, areaFit: boolean) => {
     const sheets: { free: Rect[]; placements: StickerPlacement[] }[] = [];
     for (const index of order) {
-      const item = items[index], w = item.width + STICKERPIX.gap, h = item.height + STICKERPIX.gap;
-      let best: { sheet: number; rect: Rect; score: number } | undefined;
-      for (let s = 0; s < sheets.length; s++) {
-        for (const rect of sheets[s].free) {
+      const item = items[index];
+      let best: { sheet: number; rect: Rect; score: number; rotation: 0 | 90; w: number; h: number } | undefined;
+      for (let s = 0; s <= sheets.length; s++) {
+        const free = sheets[s]?.free || [{ x: STICKERPIX.inset, y: STICKERPIX.inset, width: width + STICKERPIX.gap, height: height + STICKERPIX.gap }];
+        for (const rect of free) for (const rotation of (rotate ? [0, 90] : [0]) as (0 | 90)[]) {
+          const w = (rotation ? item.height : item.width) + STICKERPIX.gap;
+          const h = (rotation ? item.width : item.height) + STICKERPIX.gap;
           if (w > rect.width + epsilon || h > rect.height + epsilon) continue;
-          const score = Math.min(rect.width - w, rect.height - h);
-          if (!best || score < best.score - epsilon) best = { sheet: s, rect, score };
+          const score = areaFit ? rect.width * rect.height - w * h : Math.min(rect.width - w, rect.height - h);
+          if (!best || score < best.score - epsilon) best = { sheet: s, rect, score, rotation, w, h };
         }
         if (best) break;
       }
-      if (!best) {
-        const rect = { x: STICKERPIX.inset, y: STICKERPIX.inset, width: width + STICKERPIX.gap, height: height + STICKERPIX.gap };
-        best = { sheet: sheets.length, rect, score: 0 };
-        sheets.push({ free: [rect], placements: [] });
-      }
+      if (!best) return undefined; // This order's unrotated baseline may not fit.
+      if (best.sheet === sheets.length) sheets.push({ free: [best.rect], placements: [] });
+      const { w, h, rotation } = best;
       const sheet = sheets[best.sheet], used = { x: best.rect.x, y: best.rect.y, width: w, height: h };
-      sheet.placements.push({ index, x: used.x, y: used.y, width: item.width, height: item.height });
+      sheet.placements.push({ index, rotation, x: used.x, y: used.y, width: rotation ? item.height : item.width, height: rotation ? item.width : item.height });
       const free: Rect[] = [];
       for (const r of sheet.free) {
         if (!intersects(r, used)) { free.push(r); continue; }
@@ -91,11 +93,32 @@ export function layoutStickerPix(items: { width: number; height: number }[]): St
     return sheets.map(s => s.placements);
   };
   const indices = items.map((_, i) => i);
-  const candidates = [
-    pack([...indices].sort((a, b) => items[b].height - items[a].height || items[b].width - items[a].width || a - b)),
-    pack([...indices].sort((a, b) => items[b].width * items[b].height - items[a].width * items[a].height || a - b)),
+  const orders = [
+    [...indices].sort((a, b) => items[b].height - items[a].height || items[b].width - items[a].width || a - b),
+    ...[(s: typeof items[number]) => s.width * s.height, (s: typeof items[number]) => s.width,
+      (s: typeof items[number]) => Math.max(s.width, s.height), (s: typeof items[number]) => s.width + s.height]
+      .map(score => [...indices].sort((a, b) => score(items[b]) - score(items[a]) || a - b)),
   ];
-  return candidates.sort((a, b) => a.length - b.length)[0];
+  // A small deterministic search breaks greedy ordering traps on mixed animals.
+  let seed = 4711;
+  for (let trial = 0; trial < 12; trial++) {
+    const order = [...indices];
+    for (let i = order.length - 1; i > 0; i--) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      const j = seed % (i + 1); [order[i], order[j]] = [order[j], order[i]];
+    }
+    orders.push(order);
+  }
+  const candidates: StickerPlacement[][][] = [];
+  for (const order of orders) for (const rotate of [false, true]) for (const areaFit of [false, true]) {
+    const result = pack(order, rotate, areaFit); if (result) candidates.push(result);
+  }
+  const extent = (sheets: StickerPlacement[][]) => sheets.reduce((sum, sheet) => sum + Math.max(...sheet.map(p => p.y + p.height)), 0);
+  const turns = (sheets: StickerPlacement[][]) => sheets.flat().filter(p => p.rotation).length;
+  return candidates.sort((a, b) => {
+    const difference = extent(a) - extent(b);
+    return a.length - b.length || (Math.abs(difference) > epsilon ? difference : turns(a) - turns(b));
+  })[0];
 }
 
 /** Artwork sizes are inches, before the 0.08-inch border on each side. */
@@ -108,6 +131,8 @@ export function createStickerPixSheets(name: string, items: StickerPixItem[], us
       const image = placeImage(item.image, { name: item.name, width: item.width, height: item.height }, userUuid);
       const sticker = graphicGroup(item.name, [image]);
       sticker.Transform = identity((p.x + STICKERPIX.border) * 72, (p.y + STICKERPIX.border) * 72);
+      if (p.rotation) sticker.Transform = { A: 0, B: 1, C: -1, D: 0,
+        E: (p.x + STICKERPIX.border + item.height) * 72, F: (p.y + STICKERPIX.border) * 72 };
       sticker.NativeSize = { Width: item.width * 72, Height: item.height * 72 };
       sticker.GraphicContainer = { Children: [image], StickerizedGraphic: {
         StickerType: 2, Border: { Width: STICKERPIX.border * 72, Color: "#FFFFFF" },
@@ -127,7 +152,7 @@ export function createStickerPixSheets(name: string, items: StickerPixItem[], us
 
 /** Validate the supported SDK sheet structure. Unsupported geometry fails closed. */
 export function validateStickerPix(canvas: Canvas) {
-  const errors: string[] = [], warnings: string[] = [], bounds: (Rect & { name: string })[] = [];
+  const errors: string[] = [], warnings: string[] = [], bounds: (Rect & { name: string; rotation: 0 | 90 })[] = [];
   const require = (value: unknown, message: string) => { if (!value) errors.push(message); };
   require(canvas.ProjectTypes?.length === 1 && canvas.ProjectTypes[0] === "F459", "Expected StickerPix sticker intent F459");
   require(canvas.CanvasType === 0, "Expected an OpenCanvas StickerPix project");
@@ -153,7 +178,8 @@ export function validateStickerPix(canvas: Canvas) {
       else require(!!n.GraphicContainer?.GraphicGroup, `${name}: expected a raster image group`);
       for (const child of n.GraphicContainer?.Children || []) visit(child, false);
     };
-    require(unscaled(g) && g.Visible !== false && children.length === 1 && s?.StickerType === 2 && s.CutInteriorShape === false && s.CutDieCutEdge === false,
+    const rotated = g.Transform?.A === 0 && g.Transform.B === 1 && g.Transform.C === -1 && g.Transform.D === 0;
+    require((unscaled(g) || rotated) && g.Visible !== false && children.length === 1 && s?.StickerType === 2 && s.CutInteriorShape === false && s.CutDieCutEdge === false,
       `${name}: expected one visible kiss-cut sticker without interior cuts`);
     require(typeof border === "number" && border >= 0.2 / 2.54 * 72, `${name}: border must be at least 2 mm`);
     if (image) visit(image, true);
@@ -167,7 +193,9 @@ export function validateStickerPix(canvas: Canvas) {
     if (!positive(pixels?.Width ?? NaN) || !positive(pixels?.Height ?? NaN)) warnings.push(`${name}: print resolution is unknown`);
     else if (Math.min(pixels!.Width! / w, pixels!.Height! / h) < STICKERPIX.minDpi) warnings.push(`${name}: print resolution is below 200 DPI`);
     const b = typeof border === "number" ? border / 72 : NaN;
-    const r = { name, x: (g.Transform?.E ?? 0) / 72 - b, y: (g.Transform?.F ?? 0) / 72 - b, width: w + 2 * b, height: h + 2 * b };
+    const rotation: 0 | 90 = rotated ? 90 : 0;
+    const r = { name, rotation, x: (g.Transform?.E ?? 0) / 72 - b - (rotated ? h : 0),
+      y: (g.Transform?.F ?? 0) / 72 - b, width: (rotated ? h : w) + 2 * b, height: (rotated ? w : h) + 2 * b };
     require(Object.values(r).filter(v => typeof v === "number").every(Number.isFinite) && r.x >= STICKERPIX.inset - epsilon && r.y >= STICKERPIX.inset - epsilon &&
       r.x + r.width <= STICKERPIX.width - STICKERPIX.inset + epsilon && r.y + r.height <= STICKERPIX.height - STICKERPIX.inset + epsilon,
       `${name}: cut border exceeds the safe sheet area`);

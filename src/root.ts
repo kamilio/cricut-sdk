@@ -17,7 +17,7 @@ export function createRoot(client = new CricutCloudClient()) {
   return defineGroup({ name: "cricut", description: "Cricut Design Space cloud projects and Print Then Cut artwork", children: [
     defineGroup({ name: "stickers", description: "Build and check StickerPix Print + Cut sheets without the desktop app", children: [
       defineCommand({ name: "requirements", description: "Show verified StickerPix sheet limits and conservative placement clearances", params: S.Object({}), handler: async () => STICKERPIX }),
-      defineCommand({ name: "layout", description: "Pack a JSON array of outer cut widths and heights in inches, without shrinking or rotating", positional: ["file"], params: S.Object({ file }), handler: async ({ params }) => layoutStickerPix(JSON.parse(await readFile(params.file, "utf8"))) }),
+      defineCommand({ name: "layout", description: "Pack outer cut sizes in inches, trying quarter-turns and multiple arrangements without shrinking", positional: ["file"], params: S.Object({ file }), handler: async ({ params }) => layoutStickerPix(JSON.parse(await readFile(params.file, "utf8"))) }),
       defineCommand({ name: "check", description: "Check native SDK StickerPix sheet geometry, borders, spacing and print resolution", positional: ["file"], params: S.Object({ file }), handler: async ({ params }) => {
         const report = validateStickerPix(await canvasFile(params.file));
         assert(report.ok, report.errors.join("; "));

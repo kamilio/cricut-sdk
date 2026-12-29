@@ -16,7 +16,8 @@ function checkLayout(sizes, sheets) {
   for (const sheet of sheets) {
     for (const a of sheet) {
       assert(!seen.has(a.index)); seen.add(a.index);
-      assert.equal(a.width, sizes[a.index].width); assert.equal(a.height, sizes[a.index].height);
+      assert.equal(a.width, a.rotation ? sizes[a.index].height : sizes[a.index].width);
+      assert.equal(a.height, a.rotation ? sizes[a.index].width : sizes[a.index].height);
       assert(a.x >= STICKERPIX.inset - 1e-7 && a.y >= STICKERPIX.inset - 1e-7);
       assert(a.x + a.width <= STICKERPIX.width - STICKERPIX.inset + 1e-7);
       assert(a.y + a.height <= STICKERPIX.height - STICKERPIX.inset + 1e-7);
@@ -40,7 +41,44 @@ test("smart placement paginates, preserves every size and maintains outer cut cl
   checkLayout(full, layoutStickerPix(full));
   const extra = layoutStickerPix([{ width: 1, height: 1, x: -100, y: -100, index: 99 }])[0][0];
   assert.equal(extra.index, 0); assert.equal(extra.x, STICKERPIX.inset);
-  for (const bad of [[], [{ width: NaN, height: 1 }], [{ width: Infinity, height: 1 }], [{ width: -1, height: 1 }], [{ width: 3.78, height: 1 }]]) assert.throws(() => layoutStickerPix(bad));
+  for (const bad of [[], [{ width: NaN, height: 1 }], [{ width: Infinity, height: 1 }], [{ width: -1, height: 1 }], [{ width: 7, height: 1 }]]) assert.throws(() => layoutStickerPix(bad));
+});
+
+test("quarter-turns save a sheet while preserving scale, borders and native cut positions", () => {
+  const sizes = [{ width: 2.5, height: 3.5 }, { width: 2.5, height: 3.5 }];
+  const sheets = layoutStickerPix(sizes);
+  assert.equal(sheets.length, 1); // Unrotated: 7.08 inches high, exceeding 6.5329.
+  assert(sheets[0].every(p => p.rotation === 90));
+  checkLayout(sizes, sheets);
+  const input = items(2).map(item => ({ ...item, width: 2.34, height: 3.34 }));
+  const canvases = createStickerPixSheets("rotated", input, "user");
+  assert.equal(canvases.length, 1);
+  const report = validateStickerPix(decodeCanvas(encodeCanvas(canvases[0])));
+  assert.equal(report.ok, true);
+  assert(report.stickers.every(s => s.rotation === 90));
+  // Transform artwork corners independently of the validator's bounds formula.
+  for (const [index, sticker] of canvases[0].CanvasRootGraphic.GraphicContainer.Children.entries()) {
+    const t = sticker.Transform, p = sheets[0][index], border = STICKERPIX.border;
+    const corners = [[0, 0], [2.34, 0], [0, 3.34], [2.34, 3.34]]
+      .map(([x, y]) => [t.A * x + t.C * y + t.E / 72, t.B * x + t.D * y + t.F / 72]);
+    assert(Math.abs(Math.min(...corners.map(c => c[0])) - border - p.x) < 1e-7);
+    assert(Math.abs(Math.min(...corners.map(c => c[1])) - border - p.y) < 1e-7);
+    assert(Math.abs(Math.max(...corners.map(c => c[0])) + border - p.x - p.width) < 1e-7);
+    assert(Math.abs(Math.max(...corners.map(c => c[1])) + border - p.y - p.height) < 1e-7);
+  }
+  const rotatedOnly = [{ width: 5, height: 2 }];
+  checkLayout(rotatedOnly, layoutStickerPix(rotatedOnly));
+});
+
+test("mixed enlarged stickers use six sheets instead of the old seven-sheet layout", () => {
+  const sizes = [[2.55, 2.21065], [2.3142, 2.55], [2.55, 2.38707], [2.55, 2.32059],
+    [2.55, 1.79236], [2.55, 2.48806], [2.23464, 2.55], [2.55, 1.83445],
+    [2.55, 1.85273], [2.50184, 2.55], [2.55, 2.3211], [2.55, 2.43679],
+    [2.55, 2.38501], [2.55, 2.02155], [1.57563, 2.55], [2.55, 1.25065]]
+    .map(([width, height]) => ({ width, height }));
+  const sheets = layoutStickerPix(sizes);
+  assert.equal(sheets.length, 6);
+  checkLayout(sizes, sheets);
 });
 
 test("packing invariants hold for varied aspect ratios and multiple full sheets", () => {

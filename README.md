@@ -565,3 +565,17 @@ The server binds to `127.0.0.1:8080` by default. Point a domain at the VPS and
 configure Caddy with `reverse_proxy 127.0.0.1:8080`. Set `PUBLIC_URL` to that
 domain's HTTPS `/mcp` URL. Caddy manages TLS. Give other apps their own local
 ports and persistent directories.
+
+Once the server, systemd service and Caddy are configured, deploy a committed
+revision with SSH access as root:
+
+```sh
+./deploy/deploy.sh root@your-server
+```
+
+The script uploads `HEAD`, installs dependencies and runs the tests in a separate
+release directory while the current service stays running. It then waits for a
+graceful stop, switches `/opt/cricut-mcp` to the new release, and checks local MCP
+authentication and public HTTPS OAuth discovery. Failed health checks restore
+the previous release. After success the old code is removed. Credentials and
+workspace data stay in `/var/lib/cricut-mcp` throughout.

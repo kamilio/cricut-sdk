@@ -79,14 +79,19 @@ export function stickerCacheLayers(g: Graphic, layer: NativeLayer) {
 function svg(width: number, height: number, viewbox: string, body: string): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="${viewbox}">${body}</svg>`;
 }
-function bitmap(png: Uint8Array, width: number, height: number, x = 0, y = 0): string {
-  return `<image x="${x}" y="${y}" width="${width}" height="${height}" preserveAspectRatio="none" href="data:image/png;base64,${Buffer.from(png.buffer, png.byteOffset, png.byteLength).toString("base64")}"/>`;
+function bitmap(href: string, width: number, height: number, x = 0, y = 0): string {
+  return `<image x="${x}" y="${y}" width="${width}" height="${height}" preserveAspectRatio="none" href="${href}"/>`;
 }
 function path(value: string, fillRule: string): string {
   assert(typeof value === "string" && /^[\sMLCQHVSTAZmlcqhvstaz0-9eE.,+\-]+$/.test(value), "Invalid decoded SVG cut path");
   return `<path d="${transformPath(value, 1, 1)}" fill="black" fill-rule="${fillRule}"/>`;
 }
-function raster(source: string) { return new Resvg(source, { font: { loadSystemFonts: false } }).render(); }
+function raster(source: string, images?: Map<string, Buffer>) {
+  const parsed = new Resvg(source, { font: { loadSystemFonts: false } });
+  // Resolve from owned buffers. No network access or base64 SVG copies.
+  if (images) for (const [href, bytes] of images) parsed.resolveImage(href, bytes);
+  return parsed.render();
+}
 function boundsWithin(source: Resvg, x: number, y: number, width: number, height: number, tolerance: number): boolean {
   const b = source.getBBox();
   return !!b && [b.x, b.y, b.width, b.height].every(Number.isFinite) && b.width > 0 && b.height > 0 &&
@@ -146,6 +151,7 @@ export function renderStickerPix(canvas: Canvas, artwork: StickerPixArtwork[]) {
   assert(artwork.length === groups.length && new Set(artwork.map(a => a.graphicId)).size === artwork.length,
     "Supply exactly one artwork entry for each sticker graphic ID");
   const body: string[] = [];
+  const images = new Map<string, Buffer>();
   const footprints: StickerFootprint[] = [];
   for (const [index, g] of groups.entries()) {
     const p = geometry.stickers[index], name = p.name;
@@ -194,10 +200,24 @@ export function renderStickerPix(canvas: Canvas, artwork: StickerPixArtwork[]) {
     // Cricut traces translucent artwork too, not only pixels above 50% opacity.
     // At native 8-bit pixel dimensions the decoded alpha is already the
     // raster mask. Keep resvg for resampling and higher-bit-depth PNGs.
-    const printed = mask(actualPixels.depth === 8 && size.Width === width && size.Height === height &&
-      actualPixels.width === width && actualPixels.height === height
-      ? actualPixels.data
-      : raster(svg(width, height, viewbox, bitmap(png, size.Width!, size.Height!))).pixels, 1);
+    const href = `https://preview.invalid/artwork-${index}.png`;
+    images.set(href, png);
+    let printed: Uint8Array;
+    if (actualPixels.depth === 8 && size.Width === width && size.Height === height &&
+      actualPixels.width === width && actualPixels.height === height) printed = mask(actualPixels.data, 1);
+    else {
+      let alphaPng = png;
+      if (actualPixels.depth === 8) {
+        // Mask interpolation depends only on alpha. Avoid decoding the full-color
+        // PNG again in resvg, while retaining its exact resampling and rounding.
+        const alpha = Buffer.alloc(actualPixels.width * actualPixels.height * 2);
+        for (let i = 0; i < alpha.length / 2; i++) alpha[i * 2 + 1] = actualPixels.data[i * 4 + 3];
+        actualPixels.data = alpha;
+        alphaPng = PNG.sync.write(actualPixels,
+          { inputColorType: 4, colorType: 4, filterType: 0, deflateLevel: 1 });
+      }
+      printed = mask(raster(svg(width, height, viewbox, bitmap(href, size.Width!, size.Height!)), new Map([[href, alphaPng]])).pixels, 1);
+    }
     const cut = mask(source.render().pixels);
     const artworkPathOverlap = agreement(printed, cut);
     if (artworkPathOverlap < .97) errors.push(`${name}: artwork and native cut path overlap ${(100 * artworkPathOverlap).toFixed(2)}%, below 97%`);
@@ -253,7 +273,9 @@ export function renderStickerPix(canvas: Canvas, artwork: StickerPixArtwork[]) {
       borderPng.data[i * 4 + 3] = borderMask[i] ? 255 : 0;
     }
     const gt = g.Transform!;
-    body.push(`<g transform="matrix(${gt.A} ${gt.B || 0} ${gt.C || 0} ${gt.D} ${gt.E || 0} ${gt.F || 0})">${bitmap(PNG.sync.write(borderPng), w + 2 * b, h + 2 * b, -b, -b)}${bitmap(png, w, h)}</g>`);
+    const borderHref = `https://preview.invalid/border-${index}.png`;
+    images.set(borderHref, PNG.sync.write(borderPng, { filterType: 0, deflateLevel: 1 }));
+    body.push(`<g transform="matrix(${gt.A} ${gt.B || 0} ${gt.C || 0} ${gt.D} ${gt.E || 0} ${gt.F || 0})">${bitmap(borderHref, w + 2 * b, h + 2 * b, -b, -b)}${bitmap(href, w, h)}</g>`);
     checks.push({ graphicId: g.GraphicId!, name, artworkPathOverlap, borderComponents, cachedBorderOverlap,
       outlineSource: input.cachedBorderPath === undefined ? "derived" : "stored" });
   }
@@ -278,7 +300,7 @@ export function renderStickerPix(canvas: Canvas, artwork: StickerPixArtwork[]) {
   }
   const w = STICKERPIX.width * 72, h = STICKERPIX.height * 72;
   const output = raster(svg(Math.round(STICKERPIX.width * 300), Math.round(STICKERPIX.height * 300), `0 0 ${w} ${h}`,
-    `<rect width="${w}" height="${h}" fill="white"/>${body.join("")}`));
+    `<rect width="${w}" height="${h}" fill="white"/>${body.join("")}`), images);
   return { png: output.asPng(), footprints, report: { ...geometry, ok: errors.length === 0, errors, warnings, checks,
     previewDpi: 300, deviceJob: false, physicalCutVerified: false } };
 }

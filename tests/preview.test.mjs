@@ -196,3 +196,32 @@ test("open contours and small extra cached cut loops cannot hide behind pixel ov
   assert.throws(() => renderStickerPix(f.canvas, [{ ...f.artwork[0], cachedBorderPath: border + ' M -4 -4 L -2 -4 L -2 -2 L -4 -2 Z' }]), /exactly one closed contour/);
   assert.throws(() => renderStickerPix(f.canvas, [{ ...f.artwork[0], cachedBorderPath: border.slice(0,-1) }]), /closed with Z/);
 });
+
+test("downloaded print PNGs still reject corrupt pixels and checksums", async () => {
+  const f = fixture();
+  const corrupt = Buffer.from(f.png);
+  // Damage IDAT data while preserving its original checksum.
+  let offset = 8;
+  while (corrupt.toString('ascii', offset + 4, offset + 8) !== 'IDAT') offset += corrupt.readUInt32BE(offset) + 12;
+  corrupt[offset + 8] ^= 1;
+  for (const bytes of [corrupt, f.png.subarray(0, 30)]) {
+    const client = new CricutCloudClient({ getAuth: () => ({ accessToken: 'secret' }), fetch: async url =>
+      String(url).startsWith('https://apis.cricut.com') ? Response.json({ layerFillUrl: 'https://assets.cricut.com/art.png' }) :
+        new Response(bytes, { headers: { 'Content-Type': 'image/png' } }) });
+    await assert.rejects(client.getImageFill(-123, 'image-uuid', 'art.png'), /not a PNG with valid/);
+    client.cutPaths = async paths => paths.map(() => rect);
+    await assert.rejects(client.getStickerPixArtwork(f.canvas), /not a PNG with valid/);
+    let expected;
+    assert.throws(() => PNG.sync.read(bytes), error => { expected = error; return true; });
+    await assert.rejects(client.previewStickerPix(f.canvas), error => error.name === expected.name && error.message === expected.message);
+  }
+});
+
+test("non-PNG bitmap responses are cancelled before reading their body", async () => {
+  let cancelled = false;
+  const client = new CricutCloudClient({ getAuth: () => ({ accessToken: 'secret' }), fetch: async url =>
+    String(url).startsWith('https://apis.cricut.com') ? Response.json({ layerFillUrl: 'https://assets.cricut.com/art.png' }) :
+      new Response(new ReadableStream({ cancel() { cancelled = true; } }), { headers: { 'Content-Type': 'text/html' } }) });
+  await assert.rejects(client.getImageFill(-123, 'image-uuid', 'art.png'), /Expected a PNG print bitmap/);
+  assert.equal(cancelled, true);
+});

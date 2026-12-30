@@ -5,7 +5,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type { Middleware } from "@poe-platform/safe-bash";
 import type { ToolcraftHTTPServer } from "toolcraft/http";
 
-const currentCall = new AsyncLocalStorage<string>();
+export const currentCall = new AsyncLocalStorage<string>();
 
 // These are process measurements, not exclusive attribution to one concurrent call.
 function measurements(cpu: NodeJS.CpuUsage) {

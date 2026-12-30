@@ -5,7 +5,8 @@ import jpeg from "jpeg-js";
 import { resolveAuth } from "./auth.js";
 import { decodeCanvas, decodeImage, encodeCanvas, processCutPaths } from "./native.js";
 import { validateStickerPix } from "./stickerpix.js";
-import { renderStickerPix, stickerCacheLayers, stickerImageLayer, type StickerPixArtwork } from "./preview.js";
+import { stickerCacheLayers, stickerImageLayer, type StickerPixArtwork } from "./preview.js";
+import { renderStickerPixInWorker } from "./preview-worker.js";
 import type { Canvas, CanvasPage, CricutAuth, ImageBody, ImageUpload, NativeRecord, Project, SavedCanvas } from "./types.js";
 
 export const CRICUT_API_URL = "https://apis.cricut.com";
@@ -159,6 +160,12 @@ export class CricutCloudClient {
 
   /** Download the print bitmap referenced by a native upload. Never send auth to its CDN. */
   async getImageFill(imageId: number, imageUuid: string, fileName: string): Promise<Uint8Array> {
+    const bytes = await this.downloadImageFill(imageId, imageUuid, fileName);
+    validatePng(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength));
+    return bytes;
+  }
+
+  private async downloadImageFill(imageId: number, imageUuid: string, fileName: string): Promise<Uint8Array> {
     assert(Number.isSafeInteger(imageId) && imageId !== 0, "A nonzero image ID is required");
     // Legacy canvases store an empty image UUID. Design Space resolves those
     // image IDs through the same endpoint using EmptyGuid().
@@ -174,15 +181,18 @@ export class CricutCloudClient {
       await response.body?.cancel();
       throw new Error(`Cricut print bitmap ${imageId}/${imageUuid}/${fileName}: HTTP ${response.status}. The referenced artwork is unavailable; no substitute image was used.`);
     }
-    const blob = await response.blob();
-    assert(blob.type.split(";")[0] === "image/png", "Expected a PNG print bitmap");
-    await validateImage(blob);
-    return new Uint8Array(await blob.arrayBuffer());
+    if (response.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase() !== "image/png") {
+      await response.body?.cancel();
+      throw new Error("Expected a PNG print bitmap");
+    }
+    return new Uint8Array(await response.arrayBuffer());
   }
 
   /** Read-only proof of native artwork and cut correspondence, without opening the app. */
   async previewStickerPix(canvas: Canvas) {
-    return renderStickerPix(canvas, await this.getStickerPixArtwork(canvas));
+    // The worker validates and decodes every PNG before rendering. Avoid a
+    // second full pixel decode on the server's event loop during download.
+    return renderStickerPixInWorker(canvas, await this.loadStickerPixArtwork(canvas, this.downloadImageFill.bind(this)));
   }
   async checkStickerPix(canvas: Canvas) {
     const geometry = validateStickerPix(canvas);
@@ -193,6 +203,10 @@ export class CricutCloudClient {
   }
   /** Fetch exact native bitmap references and decode paths without modifying cloud data. */
   async getStickerPixArtwork(canvas: Canvas): Promise<StickerPixArtwork[]> {
+    return this.loadStickerPixArtwork(canvas, this.getImageFill.bind(this));
+  }
+
+  private async loadStickerPixArtwork(canvas: Canvas, imageFill: CricutCloudClient["getImageFill"]): Promise<StickerPixArtwork[]> {
     const geometry = validateStickerPix(canvas);
     assert(geometry.geometryOk, geometry.errors.join("; "));
     const entries: StickerPixArtwork[] = [], encoded: string[] = [];
@@ -234,7 +248,7 @@ export class CricutCloudClient {
         const next = pending.next();
         if (next.done) return;
         const download = next.value;
-        const png = await this.getImageFill(download.imageId, download.imageUuid, download.fileName);
+        const png = await imageFill(download.imageId, download.imageUuid, download.fileName);
         for (const entry of download.entries) entry.png = png;
       }
     })];
@@ -264,19 +278,21 @@ export function projectUrl(projectId: string): string { return `https://design.c
 
 
 async function validateImage(image: Blob): Promise<PNG | undefined> {
-  const header = Buffer.from(await image.slice(0, 24).arrayBuffer());
-  if (image.type === "image/png") {
-    assert(image.size >= 33 && header.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) &&
-      header.toString("ascii", 12, 16) === "IHDR" && header.readUInt32BE(16) > 0 && header.readUInt32BE(20) > 0,
-      "The file is not a PNG with valid dimensions");
-    try { return PNG.sync.read(Buffer.from(await image.arrayBuffer())); }
-    catch { throw new Error("The file is not a PNG with valid pixel data and checksums"); }
-  } else {
-    assert(image.size >= 4 && header[0] === 255 && header[1] === 216 && header[2] === 255, "The file is not a JPEG");
+  const bytes = Buffer.from(await image.arrayBuffer());
+  if (image.type === "image/png") return validatePng(bytes);
+  else {
+    assert(bytes.length >= 4 && bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255, "The file is not a JPEG");
     try {
-      const bytes = Buffer.from(await image.arrayBuffer());
       assert(bytes.at(-2) === 255 && bytes.at(-1) === 217);
       jpeg.decode(bytes, { tolerantDecoding: false, maxResolutionInMP: Infinity, maxMemoryUsageInMB: Infinity });
     } catch { throw new Error("The file is not a complete JPEG with valid pixel data"); }
   }
+}
+
+function validatePng(bytes: Buffer): PNG {
+  assert(bytes.length >= 33 && bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) &&
+    bytes.toString("ascii", 12, 16) === "IHDR" && bytes.readUInt32BE(16) > 0 && bytes.readUInt32BE(20) > 0,
+    "The file is not a PNG with valid dimensions");
+  try { return PNG.sync.read(bytes); }
+  catch { throw new Error("The file is not a PNG with valid pixel data and checksums"); }
 }

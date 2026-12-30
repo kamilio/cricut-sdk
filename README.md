@@ -477,7 +477,7 @@ placement: decoded cut paths, bitmap metadata and physical scale matched.
 
 ## Private ChatGPT MCP
 
-The same SDK can run behind Toolcraft OAuth as one Node process on a Linux server.
+The same SDK can run behind Toolcraft OAuth as a Node service on a Linux server.
 Sign in on Cricut's own site, then paste the complete return URL into the connection
 page. The server exchanges the one-time authorization code using PKCE and stores
 the renewable session encrypted. Only the Cricut account assigned to this private
@@ -499,6 +499,7 @@ flowchart LR
     Workspace --> Images[ImageMagick Wasm]
     Workspace --> Client[Cricut SDK]
     Client --> Cloud[Cricut API]
+    Client --> Renderer[Preview worker]
     OAuth --> Storage[SQLite with encrypted credentials on persistent disk]
     Client --> Storage
     Workspace -->|Graceful shutdown| Archive[Session directory on persistent disk]
@@ -611,6 +612,15 @@ process lifetime high-water mark in KiB. These are process-wide measurements,
 so overlapping calls and garbage collection can affect them. They are not
 exclusive per-call allocation counts or proof of a leak. Long-poll subscription
 durations should be excluded from artwork latency statistics.
+
+Cloud previews render in a worker thread so CPU work does not block the server.
+The worker receives only the canvas and image bytes, without credentials, and
+exits after each render. `preview.render` records share the MCP `callId` and
+report renderer duration alongside process CPU and memory measurements. Workers
+share the server's process, so these CPU and RSS figures include concurrent work.
+Heap and buffer fields are sampled in the server's isolate. Releasing render buffers does not necessarily lower RSS immediately because the
+native allocator can retain freed pages. The synchronous `renderStickerPix` SDK
+function continues to render in the caller's thread.
 
 ```sh
 ssh root@your-server 'tail -f /var/log/cricut-mcp/trace.jsonl'

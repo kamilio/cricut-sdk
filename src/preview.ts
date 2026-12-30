@@ -80,21 +80,23 @@ function svg(width: number, height: number, viewbox: string, body: string): stri
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="${viewbox}">${body}</svg>`;
 }
 function bitmap(png: Uint8Array, width: number, height: number, x = 0, y = 0): string {
-  return `<image x="${x}" y="${y}" width="${width}" height="${height}" preserveAspectRatio="none" href="data:image/png;base64,${Buffer.from(png).toString("base64")}"/>`;
+  return `<image x="${x}" y="${y}" width="${width}" height="${height}" preserveAspectRatio="none" href="data:image/png;base64,${Buffer.from(png.buffer, png.byteOffset, png.byteLength).toString("base64")}"/>`;
 }
 function path(value: string, fillRule: string): string {
   assert(typeof value === "string" && /^[\sMLCQHVSTAZmlcqhvstaz0-9eE.,+\-]+$/.test(value), "Invalid decoded SVG cut path");
   return `<path d="${transformPath(value, 1, 1)}" fill="black" fill-rule="${fillRule}"/>`;
 }
 function raster(source: string) { return new Resvg(source, { font: { loadSystemFonts: false } }).render(); }
-function boundsWithin(source: string, x: number, y: number, width: number, height: number, tolerance: number): boolean {
-  const b = new Resvg(source, { font: { loadSystemFonts: false } }).getBBox();
+function boundsWithin(source: Resvg, x: number, y: number, width: number, height: number, tolerance: number): boolean {
+  const b = source.getBBox();
   return !!b && [b.x, b.y, b.width, b.height].every(Number.isFinite) && b.width > 0 && b.height > 0 &&
     b.x >= x - tolerance && b.y >= y - tolerance &&
     b.x + b.width <= x + width + tolerance && b.y + b.height <= y + height + tolerance;
 }
 function mask(pixels: Uint8Array, threshold = 128): Uint8Array {
-  return Uint8Array.from({ length: pixels.length / 4 }, (_, i) => Number(pixels[i * 4 + 3] >= threshold));
+  const data = new Uint8Array(pixels.length / 4);
+  for (let i = 0; i < data.length; i++) data[i] = Number(pixels[i * 4 + 3] >= threshold);
+  return data;
 }
 function agreement(a: Uint8Array, b: Uint8Array): number {
   let intersection = 0, union = 0;
@@ -168,7 +170,7 @@ export function renderStickerPix(canvas: Canvas, artwork: StickerPixArtwork[]) {
       `${name}: preview does not support adjusted bitmap fills`);
     const size = layer.LayerNativeSize!, mapping = fill.FillBitmapToLayerNativeSize;
     assert(!mapping || (mapping.Width === size.Width && mapping.Height === size.Height), `${name}: unsupported bitmap size mapping`);
-    const png = Buffer.from(input.png);
+    const png = Buffer.from(input.png.buffer, input.png.byteOffset, input.png.byteLength);
     assert(png.length >= 24 && png.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])), `${name}: expected a PNG`);
     // Decode once to reject truncated/corrupt images before the renderer can omit them.
     const actualPixels = PNG.sync.read(png);
@@ -185,12 +187,18 @@ export function renderStickerPix(canvas: Canvas, artwork: StickerPixArtwork[]) {
     // Cricut uploads can retain a 2-pixel tracing origin while NativeSize stores
     // only the contour extent. Allow that observed offset plus float rounding.
     const sourceTolerance = 2 * Math.max(1, size.Width! / png.readUInt32BE(16), size.Height! / png.readUInt32BE(20)) + .01;
-    if (!boundsWithin(svg(width, height, viewbox, sourcePath), 0, 0, size.Width!, size.Height!, sourceTolerance)) {
+    const source = new Resvg(svg(width, height, viewbox, sourcePath), { font: { loadSystemFonts: false } });
+    if (!boundsWithin(source, 0, 0, size.Width!, size.Height!, sourceTolerance)) {
       errors.push(`${name}: cut path exceeds native artwork bounds`);
     }
     // Cricut traces translucent artwork too, not only pixels above 50% opacity.
-    const printed = mask(raster(svg(width, height, viewbox, bitmap(png, size.Width!, size.Height!))).pixels, 1);
-    const cut = mask(raster(svg(width, height, viewbox, sourcePath)).pixels);
+    // At native 8-bit pixel dimensions the decoded alpha is already the
+    // raster mask. Keep resvg for resampling and higher-bit-depth PNGs.
+    const printed = mask(actualPixels.depth === 8 && size.Width === width && size.Height === height &&
+      actualPixels.width === width && actualPixels.height === height
+      ? actualPixels.data
+      : raster(svg(width, height, viewbox, bitmap(png, size.Width!, size.Height!))).pixels, 1);
+    const cut = mask(source.render().pixels);
     const artworkPathOverlap = agreement(printed, cut);
     if (artworkPathOverlap < .97) errors.push(`${name}: artwork and native cut path overlap ${(100 * artworkPathOverlap).toFixed(2)}%, below 97%`);
 
@@ -212,9 +220,9 @@ export function renderStickerPix(canvas: Canvas, artwork: StickerPixArtwork[]) {
     if (borderComponents !== 1) errors.push(`${name}: border forms ${borderComponents} separate pieces instead of one sticker`);
     let cachedBorderOverlap: number | null = null;
     if (input.cachedBorderPath !== undefined) {
-      const cachedSvg = svg(pw, ph, box, path(transformPath(input.cachedBorderPath, 1, 1, 1), "nonzero"));
+      const cachedSvg = new Resvg(svg(pw, ph, box, path(transformPath(input.cachedBorderPath, 1, 1, 1), "nonzero")), { font: { loadSystemFonts: false } });
       if (!boundsWithin(cachedSvg, -b, -b, w + 2 * b, h + 2 * b, 72 / 300)) errors.push(`${name}: stored border exceeds declared cut bounds`);
-      const cached = mask(raster(cachedSvg).pixels);
+      const cached = mask(cachedSvg.render().pixels);
       // Reserve both outlines when their accepted tracing tolerance differs.
       for (let i = 0; i < footprint.length; i++) footprint[i] ||= cached[i];
       if (components(cached, pw) !== 1) errors.push(`${name}: stored border has disconnected pieces`);
@@ -226,9 +234,10 @@ export function renderStickerPix(canvas: Canvas, artwork: StickerPixArtwork[]) {
       borderMask.set(cached);
     }
     if (input.cachedPrintPath !== undefined) {
-      const cachedSvg = svg(width, height, viewbox, path(input.cachedPrintPath, rule));
+      const samePath = input.cachedPrintPath === input.cutPath;
+      const cachedSvg = samePath ? source : new Resvg(svg(width, height, viewbox, path(input.cachedPrintPath, rule)), { font: { loadSystemFonts: false } });
       if (!boundsWithin(cachedSvg, 0, 0, size.Width!, size.Height!, sourceTolerance)) errors.push(`${name}: stored print cut path exceeds artwork bounds`);
-      const cached = mask(raster(cachedSvg).pixels);
+      const cached = samePath ? cut : mask(cachedSvg.render().pixels);
       if (agreement(cached, cut) < .999) errors.push(`${name}: stored print cut path is stale`);
     }
     const borderPng = new PNG({ width: pw, height: ph });
@@ -238,7 +247,10 @@ export function renderStickerPix(canvas: Canvas, artwork: StickerPixArtwork[]) {
       const x = i % pw;
       const edge = borderMask[i] && (x < 3 || x >= pw - 3 || i < pw * 3 || i + pw * 3 >= borderMask.length ||
         !borderMask[i - 3] || !borderMask[i + 3] || !borderMask[i - pw * 3] || !borderMask[i + pw * 3]);
-      borderPng.data.set([...(edge ? [218, 0, 122] : color), borderMask[i] ? 255 : 0], i * 4);
+      borderPng.data[i * 4] = edge ? 218 : color[0];
+      borderPng.data[i * 4 + 1] = edge ? 0 : color[1];
+      borderPng.data[i * 4 + 2] = edge ? 122 : color[2];
+      borderPng.data[i * 4 + 3] = borderMask[i] ? 255 : 0;
     }
     const gt = g.Transform!;
     body.push(`<g transform="matrix(${gt.A} ${gt.B || 0} ${gt.C || 0} ${gt.D} ${gt.E || 0} ${gt.F || 0})">${bitmap(PNG.sync.write(borderPng), w + 2 * b, h + 2 * b, -b, -b)}${bitmap(png, w, h)}</g>`);

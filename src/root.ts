@@ -72,11 +72,38 @@ export function createRoot(client = new CricutCloudClient()) {
         assert(manifest.images.every((item: Record<string, unknown>) => item && Number.isSafeInteger(item.imageId) && item.imageId !== 0 && typeof item.imageUuid === "string" && item.imageUuid.trim()),
           "Each image needs imageId (nonzero integer) and imageUuid from images upload; use these field names, not id and uuid");
         // Validate sizes before network reads or creating output files.
+        assert(manifest.images.every((item: import("./stickerpix.js").StickerLayoutItem) =>
+          Number.isFinite(item.width) && item.width > 0 && Number.isFinite(item.height) && item.height > 0),
+          "Each image needs positive finite width and height");
         layoutStickerPix(manifest.images.map((item: import("./stickerpix.js").StickerLayoutItem) => ({ ...item, width: item.width + 2 * STICKERPIX.border, height: item.height + 2 * STICKERPIX.border })));
         const auth = await client.getAuth();
         assert(auth.userUuid, "The owning user UUID is required");
-        const items = [];
-        for (const item of manifest.images) items.push({ name: item.name, width: item.width, height: item.height, image: await client.getImage(item.imageId, item.imageUuid), keepUpright: item.keepUpright, locked: item.locked });
+        const items: import("./stickerpix.js").StickerPixItem[] = [];
+        const downloads = new Map<string, number[]>();
+        manifest.images.forEach((item: { imageId: number; imageUuid: string }, index: number) => {
+          const reference = `${item.imageId}/${encodeURIComponent(item.imageUuid)}`;
+          const indices = downloads.get(reference);
+          if (indices) indices.push(index);
+          else downloads.set(reference, [index]);
+        });
+        const pending = downloads.values();
+        let failed = false;
+        // Keep at most four native downloads in flight at once. Repeated
+        // references share one read for this build; preserve manifest order.
+        const work = Array.from({ length: Math.min(4, downloads.size) }, async () => {
+          while (!failed) {
+            const next = pending.next();
+            if (next.done) return;
+            const first = manifest.images[next.value[0]];
+            const image = await client.getImage(first.imageId, first.imageUuid);
+            for (const index of next.value) {
+              const item = manifest.images[index];
+              items[index] = { name: item.name, width: item.width, height: item.height, image, keepUpright: item.keepUpright, locked: item.locked };
+            }
+          }
+        });
+        const results = await Promise.allSettled(work.map(task => task.catch(error => { failed = true; throw error; })));
+        for (const result of results) if (result.status === "rejected") throw result.reason;
         const canvases = createStickerPixSheets(manifest.name, items, auth.userUuid);
         assert(fs.mkdir && fs.rm, "The filesystem adapter must support directories");
         await fs.mkdir(params.destination);

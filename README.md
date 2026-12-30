@@ -603,6 +603,15 @@ or callback addresses. Signed attachment URLs are redacted. The directory is
 private to the service and root. Outside systemd, traces go to stdout unless
 `LOGS_DIRECTORY` names an existing private directory.
 
+Registered shell commands also emit start/end/error records with `commandId`,
+the parent MCP `callId`, arguments, duration and exit status. This separates
+individual renders, uploads and builds inside a long shell loop. Memory
+snapshots use bytes, CPU deltas use microseconds, and `processPeakRssKiB` is the
+process lifetime high-water mark in KiB. These are process-wide measurements,
+so overlapping calls and garbage collection can affect them. They are not
+exclusive per-call allocation counts or proof of a leak. Long-poll subscription
+durations should be excluded from artwork latency statistics.
+
 ```sh
 ssh root@your-server 'tail -f /var/log/cricut-mcp/trace.jsonl'
 ssh root@your-server 'journalctl -u cricut-mcp --since "20 minutes ago" -o short-iso'

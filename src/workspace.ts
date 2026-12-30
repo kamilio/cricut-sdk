@@ -10,6 +10,7 @@ import { svgoCommands } from "@poe-platform/safe-bash/commands/svgo";
 import { BytePath, createMemoryFuseFileSystem, createMountFuseFileSystem, createReadOnlyMemoryFuseFileSystem, iterateFuseDirectory, readFuseFile, renameFusePath, removeFusePath, writeFuseFile } from "@poe-platform/safe-fs/core";
 import { toolcraftCommands } from "toolcraft/safe-bash";
 import { createRoot } from "./root.js";
+import { traceCommand } from "./logging.js";
 import type { CricutCloudClient } from "./client.js";
 
 /** One owner's memory workspace. Credentials never enter the filesystem or shell environment. */
@@ -24,7 +25,7 @@ export class Workspace {
     const commands = createRoot(client);
     this.#shell = new Shell({
       fs: this.#fs, cwd: "/", env: {}
-    }).use(baseAgentCommands()).use(toolcraftCommands({ ...commands, children: commands.children
+    }).use(traceCommand).use(baseAgentCommands()).use(toolcraftCommands({ ...commands, children: commands.children
       .filter(child => child.name !== "auth")
       .map(child => child.kind === "group" ? { ...child, children: child.children.filter(command =>
         !(child.name === "native" && command.name === "status")) } : child) }))
@@ -89,7 +90,10 @@ export class Workspace {
     this.#closed = true;
     await this.#tail;
     try { await this.#shell.dispose(); }
-    finally { await this.#fs.destroy?.(); }
+    finally {
+      this.#session.state = undefined;
+      await this.#fs.destroy?.();
+    }
   }
 
   #absolute(path: string): string {

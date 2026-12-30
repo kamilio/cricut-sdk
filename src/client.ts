@@ -196,6 +196,7 @@ export class CricutCloudClient {
     const geometry = validateStickerPix(canvas);
     assert(geometry.geometryOk, geometry.errors.join("; "));
     const entries: StickerPixArtwork[] = [], encoded: string[] = [];
+    const downloads = new Map<string, { imageId: number; imageUuid: string; fileName: string; entries: StickerPixArtwork[] }>();
     const slots: { entry: StickerPixArtwork; key: "cutPath" | "cachedBorderPath" | "cachedPrintPath" }[] = [];
     const add = (entry: StickerPixArtwork, key: typeof slots[number]["key"], data: unknown) => {
       assert(typeof data === "string" || data instanceof Uint8Array, "Missing native cut path");
@@ -208,8 +209,12 @@ export class CricutCloudClient {
       const fileName = (fill.PrintMetaData as NativeRecord)?.FileName;
       assert(source && Number.isSafeInteger(source.ImageSourceId) && typeof source.ImageSourceUuid === "string" && typeof fileName === "string",
         `${g.DisplayName}: missing native print bitmap reference`);
-      const entry: StickerPixArtwork = { graphicId: g.GraphicId!,
-        png: await this.getImageFill(source.ImageSourceId!, source.ImageSourceUuid, fileName), cutPath: "" };
+      const entry: StickerPixArtwork = { graphicId: g.GraphicId!, png: new Uint8Array(), cutPath: "" };
+      const imageId = source.ImageSourceId!, imageUuid = source.ImageSourceUuid || "00000000-0000-0000-0000-000000000000";
+      const reference = `${segment(imageId)}/${segment(imageUuid)}/${segment(fileName)}`;
+      const download = downloads.get(reference);
+      if (download) download.entries.push(entry);
+      else downloads.set(reference, { imageId, imageUuid, fileName, entries: [entry] });
       entries.push(entry); add(entry, "cutPath", layer.LayerData);
       const cache = stickerCacheLayers(g, layer);
       if (!cache) continue;
@@ -217,9 +222,26 @@ export class CricutCloudClient {
       add(entry, "cachedBorderPath", border.LayerGraphic!.LayerData);
       add(entry, "cachedPrintPath", print.LayerGraphic!.LayerData);
     }
-    const decoded = await this.cutPaths(encoded, "parse");
-    slots.forEach((slot, i) => { slot.entry[slot.key] = decoded[i]; });
-    assert(decoded.length === slots.length, "Path decoder returned an incomplete set of paths");
+    const pending = downloads.values();
+    let failed = false;
+    // Bound simultaneous download buffers; repeated references share bytes only
+    // within this operation. Every later preview fetches fresh account data.
+    const work = [this.cutPaths(encoded, "parse").then(decoded => {
+      assert(decoded.length === slots.length, "Path decoder returned an incomplete set of paths");
+      slots.forEach((slot, i) => { slot.entry[slot.key] = decoded[i]; });
+    }), ...Array.from({ length: Math.min(4, downloads.size) }, async () => {
+      while (!failed) {
+        const next = pending.next();
+        if (next.done) return;
+        const download = next.value;
+        const png = await this.getImageFill(download.imageId, download.imageUuid, download.fileName);
+        for (const entry of download.entries) entry.png = png;
+      }
+    })];
+    // Stop queued downloads on failure and settle active work before returning,
+    // so a rejected preview does not leave downloads running in the background.
+    const results = await Promise.allSettled(work.map(task => task.catch(error => { failed = true; throw error; })));
+    for (const result of results) if (result.status === "rejected") throw result.reason;
     return entries;
   }
   async getProjectId(legacyCanvasId: number): Promise<string> {

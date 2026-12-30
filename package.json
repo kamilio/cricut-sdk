@@ -41,8 +41,8 @@
     "start": "node dist/serve.js"
   },
   "dependencies": {
-    "@poe-platform/safe-bash": "1.0.1117",
-    "@poe-platform/safe-fs": "1.0.1117",
+    "@poe-platform/safe-bash": "1.0.1173",
+    "@poe-platform/safe-fs": "1.0.1173",
     "@resvg/resvg-js": "^2.6.2",
     "classic-level": "^3.0.0",
     "dotenv": "^17.2.1",

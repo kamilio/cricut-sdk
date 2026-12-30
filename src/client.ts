@@ -192,7 +192,12 @@ export class CricutCloudClient {
   async previewStickerPix(canvas: Canvas) {
     // The worker validates and decodes every PNG before rendering. Avoid a
     // second full pixel decode on the server's event loop during download.
-    return renderStickerPixInWorker(canvas, await this.loadStickerPixArtwork(canvas, this.downloadImageFill.bind(this)));
+    const customArtwork = this.getStickerPixArtwork !== defaultArtwork || this.getImageFill !== defaultImageFill;
+    const artwork = await (customArtwork ? this.getStickerPixArtwork(canvas) :
+      this.loadStickerPixArtwork(canvas, this.downloadImageFill.bind(this)));
+    // Custom providers retain ownership of their buffers across previews.
+    return renderStickerPixInWorker(canvas, customArtwork ?
+      artwork.map(entry => ({ ...entry, png: new Uint8Array(entry.png) })) : artwork);
   }
   async checkStickerPix(canvas: Canvas) {
     const geometry = validateStickerPix(canvas);
@@ -273,6 +278,11 @@ export class CricutCloudClient {
     await response.body?.cancel();
   }
 }
+
+// Retain the original methods so instance, subclass and prototype providers keep
+// their behavior when previewing; only the standard downloader skips duplicate decoding.
+const defaultArtwork = CricutCloudClient.prototype.getStickerPixArtwork;
+const defaultImageFill = CricutCloudClient.prototype.getImageFill;
 
 export function projectUrl(projectId: string): string { return `https://design.cricut.com/landing/project-detail/${segment(projectId)}`; }
 

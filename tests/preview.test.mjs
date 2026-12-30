@@ -225,3 +225,18 @@ test("non-PNG bitmap responses are cancelled before reading their body", async (
   await assert.rejects(client.getImageFill(-123, 'image-uuid', 'art.png'), /Expected a PNG print bitmap/);
   assert.equal(cancelled, true);
 });
+
+test("preview honors custom bitmap providers without accessing the network", async () => {
+  const f = fixture();
+  let reads = 0;
+  const client = new CricutCloudClient({ getAuth: () => ({ accessToken: 'secret' }), fetch: async () => assert.fail('Unexpected network request') });
+  const provided = new Uint8Array(f.png);
+  client.getImageFill = async () => { reads++; return provided; };
+  client.cutPaths = async paths => paths.map(() => rect);
+  const actual = await client.previewStickerPix(f.canvas);
+  assert.equal(actual.report.ok, true);
+  assert.deepEqual(actual.png, renderStickerPix(f.canvas, f.artwork).png);
+  assert.equal(reads, 1);
+  assert.deepEqual(provided, new Uint8Array(f.png));
+  assert.equal((await client.previewStickerPix(f.canvas)).report.ok, true);
+});

@@ -471,8 +471,19 @@ placement: decoded cut paths, bitmap metadata and physical scale matched.
 
 ## Private ChatGPT MCP
 
-The same SDK can run behind Toolcraft OAuth as one Node process on a Linux server. The connection is
-private and requires the owner's connection key. It is not a public directory app.
+The same SDK can run behind Toolcraft OAuth as one Node process on a Linux server.
+Sign in on Cricut's own site, then paste the complete return URL into the connection
+page. The server exchanges the one-time authorization code using PKCE and stores
+the renewable session encrypted. Only the Cricut account assigned to this private
+server can connect. There is no separate connection key, and the server never
+collects the Cricut password. It is not a public directory app.
+
+Cricut's desktop OAuth client accepts `https://cricut.com/callback` but does not
+accept this server's callback URL or device-code login. The registered callback
+can display a page-not-found message in a normal browser. Copy its full address
+after signing in and paste it back into the connection page. The code and state
+must belong to that browser's current connection attempt. After completion, the
+browser returns to the MCP client automatically.
 
 ```mermaid
 flowchart LR
@@ -542,15 +553,15 @@ The packaged [Cricut skill](skills/cricut/SKILL.md) is also served as MCP instru
 and an authenticated skill resource.
 
 Start with Node 22.13+ using `npm start`. Set `PUBLIC_URL` to the HTTPS `/mcp` URL,
-`DATA_DIR` to persistent private storage, `OAUTH_STORAGE_KEY` to a base64 32-byte
-random key, and `CONNECTION_KEY_SHA256` to the SHA-256 hex digest of a separate
-random connection key. Enter the connection key only in the OAuth login page.
-Provision a fresh, independently issued renewable session through standard input to
+`DATA_DIR` to persistent private storage, and `OAUTH_STORAGE_KEY` to a base64
+32-byte random key. The former `CONNECTION_KEY_SHA256` setting is unused.
+For initial owner assignment, provision a fresh, independently issued renewable session through standard input to
 `node dist/provision.js`. Do not put Cricut credentials in shell arguments,
 workspace files or tool parameters. Do not provision the desktop app's refresh
 session: the host renews only its separately stored credentials and never falls
-back to desktop or local CLI sessions. Reprovision only when the stored login has
-been revoked or cannot renew.
+back to desktop or local CLI sessions. Subsequent connections replace that owner's
+stored credentials with a fresh session from Cricut sign-in. If the stored login
+has been revoked or cannot renew, reconnect through the same sign-in flow.
 
 For a personal VPS, use systemd and Caddy. No Docker or separate database process
 is needed, and apps share the server's memory without fixed per-app allocations.

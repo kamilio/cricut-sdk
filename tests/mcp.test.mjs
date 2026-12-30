@@ -10,6 +10,7 @@ import { OWNER_RECORD } from '../dist/server.js';
 async function startServer() {
   const child = spawn(process.execPath, ['--input-type=module', '-e', `
     import assert from 'node:assert/strict';
+    import { createHash } from 'node:crypto';
     import { startServer } from './dist/server.js';
     let refreshes = 0;
     globalThis.fetch = async (input, init) => {
@@ -22,7 +23,15 @@ async function startServer() {
       if (url.href === 'https://auth.cricut.com/oauth/token') {
         assert.equal(init.method, 'POST');
         assert.equal(init.redirect, 'error');
-        assert.deepEqual(JSON.parse(init.body), { grant_type: 'refresh_token', client_id: 'fixture-client', refresh_token: 'fixture-refresh' });
+        const body = JSON.parse(init.body);
+        assert.equal(body.client_id, 'RueSyWNI5K4vYT9xw7hcBVuKPj22BmvF');
+        if (body.grant_type === 'authorization_code') {
+          assert.equal(body.redirect_uri, 'https://cricut.com/callback');
+          assert.equal(body.code, 'fixture-code.' + createHash('sha256').update(body.code_verifier).digest('base64url'));
+          const claims = { exp: Math.floor(Date.now() / 1000) + 30, 'https://apis.cricut.com/claims/cricut-user-guid': 'owner' };
+          return Response.json({ access_token: 'e30.' + Buffer.from(JSON.stringify(claims)).toString('base64url') + '.fixture', refresh_token: 'fixture-refresh' });
+        }
+        assert.deepEqual(body, { grant_type: 'refresh_token', client_id: 'RueSyWNI5K4vYT9xw7hcBVuKPj22BmvF', refresh_token: 'fixture-refresh' });
         assert.equal(++refreshes, 1);
         const claims = { exp: Math.floor(Date.now() / 1000) + 3600, 'https://apis.cricut.com/claims/cricut-user-guid': 'owner' };
         return Response.json({ access_token: 'e30.' + Buffer.from(JSON.stringify(claims)).toString('base64url') + '.fixture', refresh_token: 'fixture-rotated' });
@@ -53,11 +62,10 @@ async function startServer() {
 test('private OAuth imports artwork, renews stored credentials and restores isolated sessions on restart', async () => {
   const directory = await mkdtemp('.cricut-test-mcp-');
   const key = randomBytes(32);
-  const connectionKey = randomBytes(32).toString('base64url');
   const resource = 'http://127.0.0.1:43210/mcp';
   const previous = { ...process.env };
   Object.assign(process.env, { PUBLIC_URL: resource, PORT: '0', DATA_DIR: directory,
-    OAUTH_STORAGE_KEY: key.toString('base64'), CONNECTION_KEY_SHA256: createHash('sha256').update(connectionKey).digest('hex') });
+    OAUTH_STORAGE_KEY: key.toString('base64') });
   const storage = new SQLiteHostedOAuthStorage({ filename: `${directory}/oauth.sqlite`, key });
   await storage.credentials.set(OWNER_RECORD, { accountId: 'owner', auth: { accessToken: 'never-expose-this-token', userUuid: 'owner', expiresAt: 1, refreshToken: 'fixture-refresh', clientId: 'fixture-client' } });
   storage.close();
@@ -78,12 +86,19 @@ test('private OAuth imports artwork, renews stored credentials and restores isol
     authorize.search = new URLSearchParams({ response_type: 'code', client_id: registration.client_id, redirect_uri: 'https://client.example/callback', code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256', resource, state: 'fixture' }).toString();
     const login = await fetch(authorize);
     const html = await login.text();
+    assert.equal(html.includes('Private connection key'), false);
+    const cricutLogin = new URL(html.match(/href="([^"]+)" target="_blank"/)[1].replaceAll('&amp;', '&'));
+    assert.equal(cricutLogin.origin, 'https://auth.cricut.com');
+    assert.equal(cricutLogin.searchParams.get('code_challenge_method'), 'S256');
+    const returnUrl = new URL('https://cricut.com/callback');
+    returnUrl.search = new URLSearchParams({ code: `fixture-code.${cricutLogin.searchParams.get('code_challenge')}`, state: cricutLogin.searchParams.get('state') }).toString();
     const hidden = name => html.split(`name="${name}" value="`)[1].split('"')[0];
     const fields = { transaction: hidden('transaction'), csrf: hidden('csrf') };
-    const submit = key => fetch(`${base}/oauth/connect`, { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: login.headers.get('set-cookie').split(';')[0] }, body: new URLSearchParams({ ...fields, connectionKey: key }) });
-    assert.equal((await submit('wrong')).status, 400);
-    const accepted = await submit(connectionKey);
+    const submit = callback => fetch(`${base}/oauth/cricut`, { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/x-www-form-urlencoded', origin: new URL(resource).origin, cookie: login.headers.get('set-cookie').split(';')[0] }, body: new URLSearchParams({ ...fields, callback }) });
+    assert.equal((await submit('https://cricut.com/callback?code=wrong&state=wrong')).status, 400);
+    const accepted = await submit(returnUrl.href);
     assert.equal(accepted.status, 303);
+    assert.equal((await submit(returnUrl.href)).status, 400);
     const callback = new URL(accepted.headers.get('location'));
     const tokens = await fetch(`${base}/token`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'authorization_code', code: callback.searchParams.get('code'), client_id: registration.client_id, redirect_uri: 'https://client.example/callback', code_verifier: verifier, resource }) }).then(r => r.json());
     assert.equal(typeof tokens.access_token, 'string');

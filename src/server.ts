@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { mkdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { createHTTPMCPServer, type ToolcraftHTTPServerHandle } from "toolcraft/http";
-import { hostedOAuth, HostedOAuthLoginError } from "toolcraft/http/hosted-oauth";
+import { hostedOAuth } from "toolcraft/http/hosted-oauth";
 import { SQLiteHostedOAuthStorage } from "toolcraft/http/sqlite";
 import { CricutCloudClient } from "./client.js";
 import { refreshAuth } from "./auth.js";
@@ -11,16 +11,15 @@ import { createWorkspaceTools, type McpServices } from "./mcp.js";
 import type { CricutAuth } from "./types.js";
 import { Workspace } from "./workspace.js";
 import { loadCheckpoint, saveCheckpoint } from "./checkpoint.js";
+import { createCricutInteraction, OWNER_RECORD, type StoredAccount } from "./linking.js";
 
-export type StoredAccount = { accountId: string; auth?: CricutAuth };
-export const OWNER_RECORD = "cricut-owner";
+export { OWNER_RECORD, type StoredAccount } from "./linking.js";
 
 export async function startServer(): Promise<{ close(): Promise<void>; handle: ToolcraftHTTPServerHandle }> {
   const publicUrl = process.env.PUBLIC_URL;
   assert(publicUrl, "PUBLIC_URL is required");
   const key = Buffer.from(process.env.OAUTH_STORAGE_KEY ?? "", "base64");
-  const connectionHash = Buffer.from(process.env.CONNECTION_KEY_SHA256 ?? "", "hex");
-  assert(key.length === 32 && connectionHash.length === 32, "Configure OAuth storage and private connection keys");
+  assert(key.length === 32, "Configure the OAuth storage key");
   const directory = process.env.DATA_DIR ?? "/data";
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const storage = new SQLiteHostedOAuthStorage<StoredAccount>({ filename: join(directory, "oauth.sqlite"), key });
@@ -56,16 +55,9 @@ export async function startServer(): Promise<{ close(): Promise<void>; handle: T
     }
     return { sessionId, workspace: await workspace };
   };
-  const oauth = hostedOAuth<StoredAccount, McpServices>({ publicUrl, storage, provider: {
+  const oauth = hostedOAuth<StoredAccount, McpServices>({ publicUrl, storage,
+    advanced: { interaction: createCricutInteraction(storage, key, publicUrl) }, provider: {
     name: "Cricut",
-    login: { fields: [{ name: "connectionKey", label: "Private connection key", type: "password" }] },
-    async connect(fields) {
-      const candidate = createHash("sha256").update(fields.connectionKey ?? "").digest();
-      if (!timingSafeEqual(candidate, connectionHash)) throw new HostedOAuthLoginError("Invalid private connection key");
-      const record = await storage.credentials.get(OWNER_RECORD);
-      if (!record?.auth) throw new HostedOAuthLoginError("The owner must provision the Cricut account first");
-      return { accountId: record.accountId, credential: { accountId: record.accountId } };
-    },
     async services({ credentials }) {
       const [link, owner] = await Promise.all([credentials.read(), storage.credentials.get(OWNER_RECORD)]);
       assert(owner?.auth && link.accountId === owner.accountId, "This connection is not authorized for the Cricut owner");

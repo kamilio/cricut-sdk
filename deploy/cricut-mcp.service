@@ -9,6 +9,8 @@ Group=cricut-mcp
 WorkingDirectory=/opt/cricut-mcp
 StateDirectory=cricut-mcp
 StateDirectoryMode=0700
+LogsDirectory=cricut-mcp
+LogsDirectoryMode=0700
 Environment=DATA_DIR=/var/lib/cricut-mcp
 Environment=HOST=127.0.0.1
 Environment=PORT=8080

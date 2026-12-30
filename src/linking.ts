@@ -4,6 +4,7 @@ import { createAuthorizationInteractionSecurity, verifyAuthorizationInteractionC
 import type { HostedOAuthInteractionAdapter, HostedOAuthStorage } from "toolcraft/http/hosted-oauth";
 import { tokenAuth } from "./auth.js";
 import type { CricutAuth } from "./types.js";
+import { writeTrace } from "./logging.js";
 
 export type StoredAccount = { accountId: string; auth?: CricutAuth };
 export const OWNER_RECORD = "cricut-owner";
@@ -17,6 +18,11 @@ export function createCricutInteraction(storage: HostedOAuthStorage<StoredAccoun
   const pending = new Set<string>();
   const derive = (purpose: string, transaction: string, csrf: string) => createHmac("sha256", key)
     .update(JSON.stringify(["cricut-link-v1", purpose, transaction, csrf])).digest("base64url");
+  const log = (event: string, transaction?: string, status?: number) => writeTrace({
+    event: `oauth.${event}`,
+    ...(transaction ? { attempt: derive("log", transaction, "").slice(0, 16) } : {}),
+    ...(status === undefined ? {} : { status })
+  });
   const cookieName = (transaction: string) => `__Host-cricut_${createHash("sha256").update(transaction).digest("base64url").slice(0, 22)}`;
   const authorizationUrl = (transaction: string, csrf: string) => {
     const url = new URL("https://auth.cricut.com/authorize");
@@ -33,60 +39,95 @@ export function createCricutInteraction(storage: HostedOAuthStorage<StoredAccoun
     start({ transaction }) {
       const security = createAuthorizationInteractionSecurity({ cookieName: cookieName(transaction.id),
         maxAgeSeconds: Math.max(1, Math.ceil((transaction.expiresAt - Date.now()) / 1000)) });
+      log("started", transaction.id);
       return page(transaction.id, security.csrfToken, authorizationUrl(transaction.id, security.csrfToken), transaction.redirectUri,
         undefined, { "set-cookie": security.setCookie });
     },
     async handle({ request, complete }) {
-      if (request.method !== "POST") return new Response(null, { status: 405, headers: { allow: "POST" } });
-      if (request.headers.get("origin") !== origin || request.headers.get("content-type")?.split(";")[0] !== "application/x-www-form-urlencoded") {
+      if (request.method !== "POST") {
+        log("method_rejected");
+        return new Response(null, { status: 405, headers: { allow: "POST" } });
+      }
+      const submittedOrigin = request.headers.get("origin");
+      if (submittedOrigin !== origin) {
+        log(submittedOrigin === null ? "origin_missing" : submittedOrigin === "null" ? "origin_null" : "origin_mismatch");
+        return expired();
+      }
+      if (request.headers.get("content-type")?.split(";")[0] !== "application/x-www-form-urlencoded") {
+        log("content_type_rejected");
         return expired();
       }
       const form = new URLSearchParams(await request.text());
       const transactionId = form.get("transaction") ?? "";
       const csrf = form.get("csrf") ?? "";
+      log("submitted", transactionId);
       const transaction = await storage.interactions.get(transactionId);
-      if (!transaction || transaction.expiresAt <= Date.now() || !verifyAuthorizationInteractionCsrf({
+      if (!transaction) { log("transaction_missing", transactionId); return expired(); }
+      if (transaction.expiresAt <= Date.now()) { log("expired", transactionId); return expired(); }
+      if (!verifyAuthorizationInteractionCsrf({
         cookieHeader: request.headers.get("cookie"), submittedToken: csrf, cookieName: cookieName(transactionId)
-      })) return expired();
+      })) { log("csrf_rejected", transactionId); return expired(); }
       const retry = (message: string) => page(transactionId, csrf, authorizationUrl(transactionId, csrf), transaction.redirectUri, message);
       let callback: URL;
+      let callbackFailure = "callback_invalid_url";
       try {
         callback = new URL((form.get("callback") ?? "").trim());
+        callbackFailure = "callback_destination_rejected";
         assert(callback.origin + callback.pathname === redirectUri && !callback.username && !callback.password && !callback.hash);
+        callbackFailure = "callback_state_rejected";
         assert(callback.searchParams.getAll("state").length === 1 && callback.searchParams.get("state") === derive("state", transactionId, csrf));
+        callbackFailure = "upstream_authorization_error";
         assert(!callback.searchParams.has("error"));
+        callbackFailure = "callback_code_rejected";
         assert(callback.searchParams.getAll("code").length === 1 && callback.searchParams.get("code"));
       } catch {
+        log(callbackFailure, transactionId);
         return retry("Paste the complete return address from this sign-in attempt. If sign-in was cancelled, open Cricut sign-in again.");
       }
-      if (pending.has(transactionId)) return retry("This sign-in is already being completed. Wait for the first request to finish.");
+      if (pending.has(transactionId)) {
+        log("already_pending", transactionId);
+        return retry("This sign-in is already being completed. Wait for the first request to finish.");
+      }
       pending.add(transactionId);
       try {
         let auth: CricutAuth;
+        let exchangeStatus: number | undefined;
+        let exchangeFailure = "exchange_transport_error";
         try {
+          log("exchange_started", transactionId);
           const response = await fetch("https://auth.cricut.com/oauth/token", {
             method: "POST", redirect: "error", signal: request.signal,
             headers: { "content-type": "application/json" },
             body: JSON.stringify({ grant_type: "authorization_code", client_id: clientId, redirect_uri: redirectUri,
               code: callback.searchParams.get("code"), code_verifier: derive("verifier", transactionId, csrf) })
           });
+          exchangeStatus = response.status;
+          exchangeFailure = "exchange_http_error";
           if (!response.ok) { await response.body?.cancel(); throw new Error(); }
+          exchangeFailure = "exchange_invalid_tokens";
           const tokens = await response.json();
           auth = { ...tokenAuth(tokens.access_token), refreshToken: tokens.refresh_token, clientId };
           assert(auth.userUuid && auth.expiresAt && auth.expiresAt > Date.now());
           assert(typeof auth.refreshToken === "string" && auth.refreshToken.length > 0);
         } catch {
+          log(exchangeFailure, transactionId, exchangeStatus);
           return retry("Cricut could not complete this sign-in. Open Cricut sign-in again and paste the new return address.");
         }
         const owner = await storage.credentials.get(OWNER_RECORD);
         if (!owner || owner.accountId !== auth.userUuid) {
+          log(owner ? "owner_mismatch" : "owner_missing", transactionId);
           return retry("Sign in to the Cricut account assigned to this private server.");
         }
         await storage.credentials.update(OWNER_RECORD, current => {
           assert(current.accountId === auth.userUuid, "Cricut owner changed during sign-in");
           return { accountId: current.accountId, auth };
         });
-        return await complete({ transactionId, accountId: owner.accountId, credential: { accountId: owner.accountId } });
+        const response = await complete({ transactionId, accountId: owner.accountId, credential: { accountId: owner.accountId } });
+        log(response.status >= 300 && response.status < 400 ? "completed" : "completion_rejected", transactionId, response.status);
+        return response;
+      } catch (error) {
+        log("internal_error", transactionId);
+        throw error;
       } finally { pending.delete(transactionId); }
     }
   };

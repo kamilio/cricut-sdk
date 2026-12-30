@@ -45,7 +45,10 @@ recover() {
 }
 trap recover EXIT
 install -m 644 deploy/cricut-mcp.service /etc/systemd/system/cricut-mcp.service
+install -m 644 deploy/cricut-mcp.logrotate /etc/logrotate-cricut-mcp.conf
+install -m 644 deploy/cricut-mcp-logrotate.service deploy/cricut-mcp-logrotate.timer /etc/systemd/system/
 systemctl daemon-reload
+systemctl enable --now cricut-mcp-logrotate.timer
 systemctl stop cricut-mcp
 if [[ ! -L /opt/cricut-mcp ]]; then
   previous=$(mktemp -d /opt/cricut-mcp-release.XXXXXXXX)

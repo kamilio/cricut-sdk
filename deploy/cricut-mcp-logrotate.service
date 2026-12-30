@@ -1,0 +1,6 @@
+[Unit]
+Description=Rotate Cricut MCP traces
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/logrotate --state /var/lib/logrotate/cricut-mcp.status /etc/logrotate-cricut-mcp.conf

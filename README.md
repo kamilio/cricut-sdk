@@ -590,3 +590,25 @@ graceful stop, switches `/opt/cricut-mcp` to the new release, and checks local M
 authentication and public HTTPS OAuth discovery. Failed health checks restore
 the previous release. After success the old code is removed. Credentials and
 workspace data stay in `/var/lib/cricut-mcp` throughout.
+
+The systemd service writes complete MCP request/response traces to
+`/var/log/cricut-mcp/trace.jsonl`. Each request has a unique `callId`, method and
+parameters. Its response has the same ID, duration and full result, including
+shell stdout, stderr and exit code. Image results include their base64 data.
+OAuth diagnostics report stages and HTTP status without codes, tokens, cookies
+or callback addresses. Signed attachment URLs are redacted. The directory is
+private to the service and root. Outside systemd, traces go to stdout unless
+`LOGS_DIRECTORY` names an existing private directory.
+
+```sh
+ssh root@your-server 'tail -f /var/log/cricut-mcp/trace.jsonl'
+ssh root@your-server 'journalctl -u cricut-mcp --since "20 minutes ago" -o short-iso'
+ssh root@your-server 'systemctl status cricut-mcp-logrotate.timer'
+```
+
+Deployment installs a dedicated logrotate timer. It checks hourly, rotates daily
+or above 100 MiB, keeps up to 14 archives with maximum age 14 days, and compresses
+older archives. The threshold is checked periodically, not a hard disk cap.
+Logging reopens the file for each record, so rename-based rotation needs no
+service restart. Inspect `trace.jsonl.1` and compressed archives for older calls.
+Startup, shutdown and logging failures remain in the system journal.

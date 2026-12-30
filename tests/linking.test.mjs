@@ -9,6 +9,8 @@ const token = (owner = 'owner') => `e30.${Buffer.from(JSON.stringify({ exp: Math
 async function fixture(run) {
   const key=randomBytes(32), storage=new SQLiteHostedOAuthStorage({filename:':memory:',key});
   const before=globalThis.fetch;
+  const previousLog=console.info, logs=[];
+  console.info=line=>logs.push(JSON.parse(line));
   try {
     await storage.credentials.set(OWNER_RECORD,{accountId:'owner',auth:{accessToken:'original',refreshToken:'original-refresh'}});
     const transaction={id:'transaction-one',expiresAt:Date.now()+600000,redirectUri:'https://client.example/callback'};
@@ -27,8 +29,11 @@ async function fixture(run) {
       await storage.interactions.delete(transaction.id);
       return new Response(null,{status:303,headers:{location:transaction.redirectUri}});
     };
-    await run({storage,key,interaction,transaction,response,html,login,request,complete,callback});
-  } finally {globalThis.fetch=before;storage.close();}
+    await run({storage,key,interaction,transaction,response,html,login,request,complete,callback,logs});
+    const serialized=JSON.stringify(logs);
+    for(const secret of [csrf,cookie,callback.href,'one-use-code','original-refresh','private-secret','foreign-secret','private-upstream-response','private-transport-error',transaction.id]) assert.equal(serialized.includes(secret),false);
+    assert.ok(logs.every(log=>Object.keys(log).every(key=>['timestamp','event','attempt','status'].includes(key))));
+  } finally {globalThis.fetch=before;console.info=previousLog;storage.close();}
 }
 
 test('Cricut linking exchanges a PKCE-bound code after restart and stores only owner credentials',()=>fixture(async f=>{
@@ -51,6 +56,7 @@ test('Cricut linking exchanges a PKCE-bound code after restart and stores only o
   const result=await restarted.handle({request:f.request(),complete:f.complete});
   assert.equal(result.status,303);
   assert.equal(exchanges,1);
+  assert.equal(f.logs.find(log=>log.event==='oauth.completed').attempt,f.logs[0].attempt);
   const owner=await f.storage.credentials.get(OWNER_RECORD);
   assert.equal(owner.auth.refreshToken,'independent-refresh');
   assert.equal(owner.auth.userUuid,'owner');
@@ -66,7 +72,9 @@ test('Cricut linking rejects foreign origins, cookies, callbacks, state and expi
   };
   await reject(f.request({}, {origin:'https://attacker.example'}));
   await reject(f.request({}, {origin:'null'}));
+  assert.equal(f.logs.at(-1).event,'oauth.origin_null');
   await reject(f.request({}, {cookie:'wrong=cookie'}));
+  assert.equal(f.logs.at(-1).event,'oauth.csrf_rejected');
   await reject(f.request({csrf:'wrong'}));
   for(const url of [
     f.callback.href.replace('https://cricut.com/','https://attacker.example/'),
@@ -78,6 +86,7 @@ test('Cricut linking rejects foreign origins, cookies, callbacks, state and expi
   ])await reject(f.request({callback:url}));
   await f.storage.interactions.set({...f.transaction,expiresAt:Date.now()-1});
   await reject(f.request());
+  assert.equal(f.logs.at(-1).event,'oauth.expired');
   assert.equal((await f.storage.credentials.get(OWNER_RECORD)).auth.accessToken,'original');
 }));
 
@@ -95,6 +104,10 @@ test('Cricut linking preserves the owner when upstream fails or another account 
     assert.doesNotMatch(await result.text(),/foreign-secret|private-secret|private-upstream-response|private-transport-error|different-owner/);
     assert.equal((await f.storage.credentials.get(OWNER_RECORD)).auth.accessToken,'original');
   }
+  assert.equal(f.logs.find(log=>log.event==='oauth.exchange_http_error').status,403);
+  assert.ok(f.logs.some(log=>log.event==='oauth.exchange_transport_error'));
+  assert.ok(f.logs.some(log=>log.event==='oauth.exchange_invalid_tokens'));
+  assert.ok(f.logs.some(log=>log.event==='oauth.owner_mismatch'));
 }));
 
 test('Cricut linking admits one exchange per simultaneous submission',()=>fixture(async f=>{

@@ -12,6 +12,7 @@ import type { CricutAuth } from "./types.js";
 import { Workspace } from "./workspace.js";
 import { loadCheckpoint, saveCheckpoint } from "./checkpoint.js";
 import { createCricutInteraction, OWNER_RECORD, type StoredAccount } from "./linking.js";
+import { traceMcp, writeTrace } from "./logging.js";
 
 export { OWNER_RECORD, type StoredAccount } from "./linking.js";
 
@@ -67,6 +68,13 @@ export async function startServer(): Promise<{ close(): Promise<void>; handle: T
   const instructions = await readFile(new URL("../skills/cricut/SKILL.md", import.meta.url), "utf8");
   const server = await createHTTPMCPServer(tools, {
     name: "Private Cricut", version: "0.4.0", oauth, instructions,
+    observability: { onEvent(event) {
+      if (event.type === "request.end") {
+        const { type, ...details } = event;
+        writeTrace({ event: `http.${type}`, ...details });
+      } else if (event.type === "auth.failure") writeTrace({ event: "http.auth.failure", status: event.statusCode });
+      else if (event.type === "request.error") writeTrace({ event: "http.request.error", requestId: event.requestId, durationMs: event.durationMs });
+    } },
     requestHandler(request, response) {
       if (closing) { response.writeHead(503, { "connection": "close" }); response.end("Server is stopping"); return true; }
       let finished!: () => void;
@@ -79,6 +87,7 @@ export async function startServer(): Promise<{ close(): Promise<void>; handle: T
     }, errorReports: false,
     allowedHosts: [new URL(publicUrl).host, "localhost", "127.0.0.1"]
   });
+  traceMcp(server);
   const skill = { uri: "skill://cricut/SKILL.md", frontmatter: { name: "cricut", description: "Prepare artwork and manage private Cricut projects" }, resources: "dynamic" as const };
   server.skills({ list: () => ({ skills: [skill] }), get: () => ({ skill }), readDirectory: () => ({ resources: [{ uri: skill.uri, name: "SKILL.md", mimeType: "text/markdown" }] }) });
   server.resource({ uri: skill.uri, name: "Cricut skill", mimeType: "text/markdown" }, () => ({ contents: [{ uri: skill.uri, mimeType: "text/markdown", text: instructions }] }));

@@ -3,7 +3,7 @@ import test from 'node:test';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, readFile, rename, stat } from 'node:fs/promises';
 import { SQLiteHostedOAuthStorage } from 'toolcraft/http/sqlite';
 import { OWNER_RECORD } from '../dist/server.js';
 
@@ -64,7 +64,7 @@ test('private OAuth imports artwork, renews stored credentials and restores isol
   const key = randomBytes(32);
   const resource = 'http://127.0.0.1:43210/mcp';
   const previous = { ...process.env };
-  Object.assign(process.env, { PUBLIC_URL: resource, PORT: '0', DATA_DIR: directory,
+  Object.assign(process.env, { PUBLIC_URL: resource, PORT: '0', DATA_DIR: directory, LOGS_DIRECTORY: directory,
     OAUTH_STORAGE_KEY: key.toString('base64') });
   const storage = new SQLiteHostedOAuthStorage({ filename: `${directory}/oauth.sqlite`, key });
   await storage.credentials.set(OWNER_RECORD, { accountId: 'owner', auth: { accessToken: 'never-expose-this-token', userUuid: 'owner', expiresAt: 1, refreshToken: 'fixture-refresh', clientId: 'fixture-client' } });
@@ -178,6 +178,29 @@ test('private OAuth imports artwork, renews stored credentials and restores isol
     const revoked = await fetch(`${base}/revoke`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ token: tokens.refresh_token, client_id: registration.client_id }) });
     assert.equal(revoked.status, 200);
     assert.equal((await rpc(tokens.access_token, 'tools/list')).status, 401);
+    const tracePath=`${directory}/trace.jsonl`;
+    const beforeRotation=await readFile(tracePath,'utf8');
+    assert.equal((await stat(tracePath)).mode & 0o777,0o600);
+    for(const secret of ['never-expose-this-token','fixture-refresh','fixture-rotated',attachment.download_url,tokens.access_token,tokens.refresh_token]) assert.equal(beforeRotation.includes(secret),false);
+    const logs=beforeRotation.trim().split('\n').map(line=>JSON.parse(line));
+    const requests=logs.filter(log=>log.event==='mcp.request');
+    const responses=logs.filter(log=>log.event==='mcp.response');
+    assert.equal(requests.length,responses.length);
+    assert.equal(new Set(requests.map(log=>log.callId)).size,requests.length);
+    for(const request of requests) assert.equal(responses.filter(log=>log.callId===request.callId).length,1);
+    assert.ok(requests.some(log=>log.method==='initialize'));
+    assert.ok(requests.some(log=>log.method==='tools/list'));
+    const largeRequest=requests.find(log=>log.params?.arguments?.command === "printf '%600000s' x; printf '%600000s' x");
+    const largeResponse=responses.find(log=>log.callId===largeRequest.callId);
+    assert.equal(JSON.parse(largeResponse.response.result.content[0].text).stdout.length,1200000);
+    const importedRequest=requests.find(log=>log.params?.name==='workspace__import');
+    assert.equal(importedRequest.params.arguments.file.download_url,'[redacted]');
+    assert.ok(logs.some(log=>log.event==='http.auth.failure' && log.status===401));
+    await rename(tracePath,`${tracePath}.1`);
+    await rpc(null,'tools/list');
+    const rotated=await readFile(tracePath,'utf8');
+    assert.ok(JSON.parse(rotated.trim()).event==='http.auth.failure');
+    assert.equal(await readFile(`${tracePath}.1`,'utf8'),beforeRotation);
   } finally {
     await server?.close();
     for (const name of Object.keys(process.env)) if (!(name in previous)) delete process.env[name];

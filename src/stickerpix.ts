@@ -48,7 +48,7 @@ function intersects(a: Rect, b: Rect): boolean {
 
 /** Pack OUTER cut bounds in inches. Quarter-turns are allowed; sizes never shrink. */
 export function layoutStickerPix(items: StickerLayoutItem[]): StickerPlacement[][] {
-  assert(Array.isArray(items) && items.length > 0, "Supply at least one sticker");
+  assert(Array.isArray(items) && items.length > 0, 'Supply at least one sticker as a JSON array: [{"name":"Sticker","width":1,"height":1.2}]');
   const width = STICKERPIX.width - 2 * STICKERPIX.inset;
   const height = STICKERPIX.height - 2 * STICKERPIX.inset;
   for (const [i, item] of items.entries()) {

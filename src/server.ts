@@ -47,7 +47,7 @@ export async function startServer(): Promise<{ close(): Promise<void>; handle: T
         if (requestedId) {
           assert(await stat(sessionDirectory).then(info => info.isDirectory(), () => false), "Workspace session not found. Start with exec or import without session_id.");
         } else await mkdir(sessionDirectory, { recursive: true, mode: 0o700 });
-        const instance = new Workspace(new CricutCloudClient({ getAuth: currentAuth, allowNativeHelper: false }));
+        const instance = new Workspace(new CricutCloudClient({ getAuth: currentAuth }));
         try { await loadCheckpoint(instance, join(sessionDirectory, "workspace.enc"), key); return instance; }
         catch (error) { await instance.dispose(); throw error; }
       })();

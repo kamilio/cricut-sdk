@@ -11,7 +11,9 @@ import type { Canvas, CanvasPage, CricutAuth, ImageBody, ImageUpload, NativeReco
 export const CRICUT_API_URL = "https://apis.cricut.com";
 export const CANVAS_MEDIA_TYPE = "application/vnd.cricut.canvas-v5+protobuf";
 export const IMAGE_MEDIA_TYPE = "application/vnd.cricut.image-v5+protobuf";
-export type CricutClientOptions = { getAuth?: () => Promise<CricutAuth> | CricutAuth; fetch?: typeof fetch; clientVersion?: string; timeoutMs?: number; allowNativeHelper?: boolean };
+export type CricutClientOptions = { getAuth?: () => Promise<CricutAuth> | CricutAuth; fetch?: typeof fetch; clientVersion?: string; timeoutMs?: number;
+  /** @deprecated Path operations now run in-process on every platform. No native helper is executed. */
+  allowNativeHelper?: boolean };
 const segment = (value: string | number) => {
   assert((typeof value === "string" && value.trim() && value !== "." && value !== "..") ||
     (typeof value === "number" && Number.isSafeInteger(value)), "A nonempty resource ID is required");
@@ -30,13 +32,11 @@ export class CricutCloudClient {
   private readonly fetcher: typeof fetch;
   private readonly clientVersion: string;
   private readonly timeoutMs: number | undefined;
-  private readonly allowNativeHelper: boolean;
   constructor(options: CricutClientOptions = {}) {
     this.getAuth = options.getAuth || resolveAuth;
     this.fetcher = options.fetch || fetch;
     this.clientVersion = options.clientVersion || "10.16.114";
     this.timeoutMs = options.timeoutMs;
-    this.allowNativeHelper = options.allowNativeHelper ?? true;
     assert(this.timeoutMs === undefined || (Number.isSafeInteger(this.timeoutMs) && this.timeoutMs > 0), "timeoutMs must be a positive integer");
   }
 
@@ -73,16 +73,9 @@ export class CricutCloudClient {
     return (await this.request(`/canvas/v5/canvases${start === undefined ? "" : `?start=${segment(start)}`}`)).json();
   }
   async cutPaths(paths: string[], operation: "encrypt" | "parse"): Promise<string[]> {
-    assert(this.allowNativeHelper, "Native path operations are disabled in this client");
     const auth = await this.getAuth();
-    let userId: unknown;
-    try { userId = JSON.parse(Buffer.from(auth.accessToken.split(".")[1], "base64url").toString())["https://apis.cricut.com/claims/cricut-user-id"]; }
-    catch { throw new Error("Cut paths require a Cricut token with a user ID claim"); }
-    assert((typeof userId === "number" && Number.isSafeInteger(userId) && userId > 0) ||
-      (typeof userId === "string" && /^[1-9][0-9]*$/.test(userId)), "Cut paths require a Cricut user ID");
     // Settings are account-specific. Never reuse one account's settings after getAuth changes.
     const settings = await (await this.requestWithAuth("/v4/Users/Settings", { headers: { "X-Local-ID": "0" } }, auth)).json();
-    settings.settings3 = `${userId}design3.appdesign@${this.clientVersion}`;
     return processCutPaths(paths, settings, operation);
   }
   async getCanvasBytes(canvasId: string): Promise<Uint8Array> {
@@ -135,7 +128,7 @@ export class CricutCloudClient {
     await response.body?.cancel();
   }
   async uploadImage(image: Blob, name: string): Promise<ImageUpload> {
-    assert(image.type === "image/png", "Use a transparent PNG for Print Then Cut uploads");
+    assert(image.type === "image/png", "Use a PNG for Print Then Cut uploads");
     assert(typeof name === "string" && name.trim(), "Image name is required");
     const pixels = await validateImage(image);
     assert(pixels?.data.some((alpha, index) => index % 4 === 3 && alpha > 0), "A sticker image must contain visible pixels; the PNG is fully transparent");
@@ -174,7 +167,10 @@ export class CricutCloudClient {
     let response: Response;
     try { response = await this.fetcher(url, { signal: this.timeoutMs === undefined ? undefined : AbortSignal.timeout(this.timeoutMs), redirect: "error" }); }
     catch { throw new Error("Cricut print bitmap download failed or timed out"); }
-    assert(response.ok, `Cricut print bitmap download: HTTP ${response.status}`);
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new Error(`Cricut print bitmap ${imageId}/${imageUuid}/${fileName}: HTTP ${response.status}. The referenced artwork is unavailable; no substitute image was used.`);
+    }
     const blob = await response.blob();
     assert(blob.type.split(";")[0] === "image/png", "Expected a PNG print bitmap");
     await validateImage(blob);
@@ -194,7 +190,6 @@ export class CricutCloudClient {
   }
   /** Fetch exact native bitmap references and decode paths without modifying cloud data. */
   async getStickerPixArtwork(canvas: Canvas): Promise<StickerPixArtwork[]> {
-    assert(this.allowNativeHelper, "Contour proof requires the native path helper and is unavailable in this client; use separated sticker bounds or the local SDK with Design Space installed");
     const geometry = validateStickerPix(canvas);
     assert(geometry.geometryOk, geometry.errors.join("; "));
     const entries: StickerPixArtwork[] = [], encoded: string[] = [];
@@ -221,7 +216,7 @@ export class CricutCloudClient {
     }
     const decoded = await this.cutPaths(encoded, "parse");
     slots.forEach((slot, i) => { slot.entry[slot.key] = decoded[i]; });
-    assert(decoded.length === slots.length, "Native helper returned an incomplete set of paths");
+    assert(decoded.length === slots.length, "Path decoder returned an incomplete set of paths");
     return entries;
   }
   async getProjectId(legacyCanvasId: number): Promise<string> {

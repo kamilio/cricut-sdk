@@ -83,7 +83,7 @@ function bitmap(png: Uint8Array, width: number, height: number, x = 0, y = 0): s
   return `<image x="${x}" y="${y}" width="${width}" height="${height}" preserveAspectRatio="none" href="data:image/png;base64,${Buffer.from(png).toString("base64")}"/>`;
 }
 function path(value: string, fillRule: string): string {
-  assert(typeof value === "string" && value.length < 10_000_000 && /^[\sMLCQHVSTAZmlcqhvstaz0-9eE.,+\-]+$/.test(value), "Invalid decoded SVG cut path");
+  assert(typeof value === "string" && /^[\sMLCQHVSTAZmlcqhvstaz0-9eE.,+\-]+$/.test(value), "Invalid decoded SVG cut path");
   return `<path d="${transformPath(value, 1, 1)}" fill="black" fill-rule="${fillRule}"/>`;
 }
 function raster(source: string) { return new Resvg(source, { font: { loadSystemFonts: false } }).render(); }
@@ -139,7 +139,7 @@ export function renderStickerPix(canvas: Canvas, artwork: StickerPixArtwork[]) {
   assert(geometry.geometryOk, geometry.errors.join("; "));
   const errors: string[] = [], warnings = [...geometry.warnings];
   const checks: { graphicId: string; name: string; artworkPathOverlap: number; borderComponents: number;
-    cachedBorderOverlap: number | null }[] = [];
+    cachedBorderOverlap: number | null; outlineSource: "stored" | "derived" }[] = [];
   const groups = canvas.CanvasRootGraphic!.GraphicContainer!.Children!;
   assert(artwork.length === groups.length && new Set(artwork.map(a => a.graphicId)).size === artwork.length,
     "Supply exactly one artwork entry for each sticker graphic ID");
@@ -222,6 +222,8 @@ export function renderStickerPix(canvas: Canvas, artwork: StickerPixArtwork[]) {
       if (solid.some((value, i) => value !== cached[i])) errors.push(`${name}: stored kiss-cut border has interior holes`);
       cachedBorderOverlap = agreement(cached, borderMask);
       if (cachedBorderOverlap < .98) errors.push(`${name}: stored border differs from current artwork (${(100 * cachedBorderOverlap).toFixed(2)}% overlap)`);
+      // Display the project's stored cut boundary when it exists, not the regenerated estimate.
+      borderMask.set(cached);
     }
     if (input.cachedPrintPath !== undefined) {
       const cachedSvg = svg(width, height, viewbox, path(input.cachedPrintPath, rule));
@@ -232,15 +234,16 @@ export function renderStickerPix(canvas: Canvas, artwork: StickerPixArtwork[]) {
     const borderPng = new PNG({ width: pw, height: ph });
     const color = [1, 3, 5].map(i => parseInt(border.Color.slice(i, i + 2), 16));
     for (let i = 0; i < borderMask.length; i++) {
-      // Gray edge is a cut guide on the proof only, never printer artwork.
+      // Magenta edge is a cut guide on the proof only, never printer artwork.
       const x = i % pw;
-      const edge = borderMask[i] && (!x || x === pw - 1 || i < pw || i + pw >= borderMask.length ||
-        !borderMask[i - 1] || !borderMask[i + 1] || !borderMask[i - pw] || !borderMask[i + pw]);
-      borderPng.data.set([...(edge ? [128, 128, 128] : color), borderMask[i] ? 255 : 0], i * 4);
+      const edge = borderMask[i] && (x < 3 || x >= pw - 3 || i < pw * 3 || i + pw * 3 >= borderMask.length ||
+        !borderMask[i - 3] || !borderMask[i + 3] || !borderMask[i - pw * 3] || !borderMask[i + pw * 3]);
+      borderPng.data.set([...(edge ? [218, 0, 122] : color), borderMask[i] ? 255 : 0], i * 4);
     }
     const gt = g.Transform!;
     body.push(`<g transform="matrix(${gt.A} ${gt.B || 0} ${gt.C || 0} ${gt.D} ${gt.E || 0} ${gt.F || 0})">${bitmap(PNG.sync.write(borderPng), w + 2 * b, h + 2 * b, -b, -b)}${bitmap(png, w, h)}</g>`);
-    checks.push({ graphicId: g.GraphicId!, name, artworkPathOverlap, borderComponents, cachedBorderOverlap });
+    checks.push({ graphicId: g.GraphicId!, name, artworkPathOverlap, borderComponents, cachedBorderOverlap,
+      outlineSource: input.cachedBorderPath === undefined ? "derived" : "stored" });
   }
   const clearance = Math.ceil(STICKERPIX.gap * 300 / 2) + 1;
   const expanded = new Map<number, ReturnType<typeof dilateMask> & { x: number; y: number }>();

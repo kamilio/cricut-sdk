@@ -386,28 +386,6 @@ test("HTTP deadlines cover stalled response bodies and cancellation is respected
   await assert.rejects(client.request('/canvas/v5/canvases',{signal:controller.signal}));
 });
 
-test("native helper rejects truncated frames, service errors and missing path results", async t => {
-  if(process.platform==='win32')return;
-  const directory=await mkdtemp(join(process.cwd(),'.cricut-test-helper-'));
-  const original=process.env.CRICUT_PATH_OPERATION;
-  const responseOriginal=process.env.CRICUT_TEST_RESPONSE;
-  t.after(async()=>{
-    if(original===undefined)delete process.env.CRICUT_PATH_OPERATION;else process.env.CRICUT_PATH_OPERATION=original;
-    if(responseOriginal===undefined)delete process.env.CRICUT_TEST_RESPONSE;else process.env.CRICUT_TEST_RESPONSE=responseOriginal;
-    await rm(directory,{recursive:true,force:true});
-  });
-  const executable=join(directory,'helper.mjs');
-  await writeFile(executable,'#!/usr/bin/env node\nprocess.stdin.resume();process.stdin.on("end",()=>process.stdout.write(Buffer.from(process.env.CRICUT_TEST_RESPONSE,"hex")));\n',{mode:0o700});
-  process.env.CRICUT_PATH_OPERATION=executable;
-  const error=Buffer.from('private-helper-error');
-  const payload=Buffer.concat([Buffer.from([42,error.length]),error]);
-  const frame=Buffer.alloc(4);frame.writeUInt32LE(payload.length);
-  for(const bytes of [Buffer.alloc(0),Buffer.from([5,0,0,0]),Buffer.alloc(4),Buffer.concat([frame,payload])]){
-    process.env.CRICUT_TEST_RESPONSE=bytes.toString('hex');
-    assert.throws(()=>processCutPaths(['M0 0L1 1'],{},'encrypt'),e=>!e.message.includes('private-helper-error'));
-  }
-});
-
 test("guarded updates reject stale baselines and verify the server response after saving", async () => {
   const original = canvas(), edited = structuredClone(original), newer = structuredClone(original);
   edited.CanvasName = 'our edit'; newer.CanvasName = 'someone else';

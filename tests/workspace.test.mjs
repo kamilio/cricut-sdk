@@ -4,8 +4,11 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { Workspace } from '../dist/workspace.js';
 import { CricutCloudClient } from '../dist/client.js';
-import { encodeNative, encodeCanvas, decodeCanvas, graphicGroup } from '../dist/native.js';
+import { encodeNative, encodeCanvas, decodeCanvas, graphicGroup, processCutPaths } from '../dist/native.js';
 import { CANVAS_MEDIA_TYPE, IMAGE_MEDIA_TYPE } from '../dist/client.js';
+import { createStickerPixSheets } from '../dist/stickerpix.js';
+import { PNG } from 'pngjs';
+import { Resvg } from '@resvg/resvg-js';
 
 test('workspace retains files, cwd and variables while isolating other workspaces', async () => {
   const a = new Workspace(new CricutCloudClient());
@@ -17,9 +20,10 @@ test('workspace retains files, cwd and variables while isolating other workspace
     const json = await a.exec('printf \'{"name":"cricut"}\' | jq -r .name');
     assert.equal(json.exitCode, 0, json.stderr);
     assert.equal(json.stdout, 'cricut\n');
-    for (const command of ['cricut auth login', 'cricut paths encrypt file.json', 'cricut stickers preview --help', 'cricut stickers nest --help', 'cricut native status', 'cat /etc/passwd']) {
+    for (const command of ['cricut auth login', 'cricut native status', 'cat /etc/passwd']) {
       assert.notEqual((await a.exec(command)).exitCode, 0);
     }
+    for(const command of ['cricut paths encrypt --help','cricut stickers preview --help','cricut stickers nest --help']) assert.equal((await a.exec(command)).exitCode,0);
     const schema = await a.exec('cricut api schema CanvasBody --output json');
     assert.equal(schema.exitCode, 0, schema.stderr);
     assert(JSON.parse(schema.stdout).schema.fields.CanvasName);
@@ -172,4 +176,102 @@ test('workspace releases completed reads and disposes command workers', async ()
     const [code, signal] = await exited;
     assert.equal(code, 0, `Child failed to retire (${signal}): ${stderr}`);
   } finally { clearTimeout(timer); }
+});
+
+test('workspace pulls an existing project and previews its cut contours while preserving a printed background',async()=>{
+  const settings={settings10:Buffer.from(Array.from({length:48},(_,i)=>i+1)).toString('base64')};
+  const sourcePng=new Resvg('<svg xmlns="http://www.w3.org/2000/svg" width="200" height="300"><rect width="200" height="300" fill="#123456"/><circle cx="100" cy="150" r="50" fill="yellow"/></svg>').render().asPng();
+  const encoded=processCutPaths(['M0 0L200 0L200 300L0 300Z'],settings,'encrypt')[0];
+  const image={ImageRootGraphic:graphicGroup('background',[{GraphicId:'source',Transform:{A:1,D:1},Visible:true,LayerGraphic:{
+    LayerOutputType:3,LayerData:Buffer.from(encoded,'base64'),LayerNativeSize:{Width:200,Height:300},
+    LayerImageDetails:[{ImageSourceId:-1,ImageSourceUuid:'uploaded'}],
+    LayerFill:{FillType:2,FillRule:2,FillBitmap:{ImageSourceUuid:'uploaded',PrintMetaData:{FileName:'print.png',FillSize:{Width:200,Height:300}}}}
+  }}])};
+  const original=createStickerPixSheets('Background cards',[{name:'Card',image,width:.8,height:1.2}],'owner')[0];
+  let uploaded;
+  const client=new CricutCloudClient({allowNativeHelper:false,getAuth:()=>({accessToken:'private',userUuid:'owner'}),fetch:async(url,init)=>{
+    const path=new URL(url).pathname;
+    if(path==='/print.png'){assert.equal(init.headers,undefined);return new Response(sourcePng,{headers:{'content-type':'image/png'}})}
+    if(path==='/canvas/v5/canvases')return Response.json({canvases:[{canvasId:'existing',name:original.CanvasName}]});
+    if(path==='/canvas/v5/canvases/existing')return new Response(encodeCanvas(original),{headers:{'content-type':CANVAS_MEDIA_TYPE}});
+    if(path==='/canvas/v5/images/-1/uploaded')return new Response(encodeNative('ImageBody',image),{headers:{'content-type':IMAGE_MEDIA_TYPE}});
+    if(path==='/canvas/v5/images/-1/uploaded/layerfillUrl/print.png')return Response.json({layerFillUrl:'https://assets.cricut.com/print.png'});
+    if(path==='/v4/Users/Settings')return Response.json(settings);
+    if(path==='/imagegenerator/v3/uploads/images'){uploaded=Buffer.from(await init.body.get('image').arrayBuffer());return Response.json({image_id:-1,image_uuid:'uploaded'})}
+    throw Error('Unexpected request');
+  }});
+  const workspace=new Workspace(client);
+  try {
+    const run=async command=>{const result=await workspace.exec(command);assert.equal(result.exitCode,0,result.stderr);return result.stdout};
+    assert.equal(JSON.parse(await run('cricut canvases list --output json')).canvases[0].canvasId,'existing');
+    await run('mkdir /project; cricut canvases get existing --destination /project/original.pb');
+    assert.deepEqual(Buffer.from(await workspace.read('/project/original.pb')),Buffer.from(encodeCanvas(original)));
+    await run('cricut native decode /project/original.pb --destination /project/canvas.json');
+    assert.equal(JSON.parse(new TextDecoder().decode(await workspace.read('/project/canvas.json'))).CanvasName,'Background cards');
+    const report=JSON.parse(await run('cricut stickers preview /project/original.pb /project/cuts.png --output json'));
+    assert.equal(report.ok,true);
+    const proof=PNG.sync.read(Buffer.from(await workspace.read('/project/cuts.png')));
+    let background=0,cutGuide=0;
+    for(let i=0;i<proof.data.length;i+=4){const [r,g,b]=proof.data.subarray(i,i+3);background+=Number(r===18&&g===52&&b===86);cutGuide+=Number(r===218&&g===0&&b===122)}
+    assert.ok(background>1000);assert.ok(cutGuide>100);
+    await workspace.write('/project/background.png',sourcePng);
+    await run('cricut images upload /project/background.png --output json');
+    assert.deepEqual(uploaded,sourcePng);
+    assert.deepEqual(Buffer.from(await workspace.read('/project/original.pb')),Buffer.from(encodeCanvas(original)));
+  } finally {await workspace.dispose()}
+});
+
+test('workspace browses 1000 cloud projects across pages and pulls originals without cloud writes',async()=>{
+  const projects=Array.from({length:1000},(_,i)=>({canvasId:`project-${i}`,canvasLegacyId:i+1,name:`Project ${i}`}));
+  const requests=[];
+  const client=new CricutCloudClient({getAuth:()=>({accessToken:'fixture'}),fetch:async(url,init)=>{
+    assert.equal(init.method,undefined,'Browsing must only issue GET requests');
+    const parsed=new URL(url);requests.push(parsed.pathname+parsed.search);
+    if(parsed.pathname==='/canvas/v5/canvases'){
+      const cursor=parsed.searchParams.get('start');
+      const start=cursor===null?0:Number(cursor.slice('cursor /+'.length));
+      assert.ok(Number.isInteger(start));
+      const end=Math.min(start+137,projects.length);
+      return Response.json({canvases:projects.slice(start,end),nextStart:end===projects.length?null:`cursor /+${end}`});
+    }
+    const project=projects.find(p=>parsed.pathname===`/canvas/v5/canvases/${p.canvasId}`);
+    assert.ok(project,'Requested an existing project');
+    return new Response(encodeCanvas({CanvasName:project.name,CanvasRootGraphic:graphicGroup(project.name,[])}),{headers:{'content-type':CANVAS_MEDIA_TYPE}});
+  }});
+  const workspace=new Workspace(client);
+  try{
+    const seen=[];let cursor;
+    do{
+      const result=await workspace.exec(`cricut canvases list${cursor?` --start '${cursor}'`:''} --output json`);
+      assert.equal(result.exitCode,0,result.stderr);
+      const page=JSON.parse(result.stdout);seen.push(...page.canvases);cursor=page.nextStart;
+    }while(cursor);
+    assert.deepEqual(seen,projects);
+    for(const index of [0,500,999]){
+      const path=`/project-${index}.pb`;
+      const result=await workspace.exec(`cricut canvases get project-${index} --destination ${path}`);
+      assert.equal(result.exitCode,0,result.stderr);
+      assert.equal(decodeCanvas(await workspace.read(path)).CanvasName,projects[index].name);
+    }
+    const unchanged=await workspace.read('/project-999.pb');
+    assert.notEqual((await workspace.exec('cricut canvases get project-0 --destination /project-999.pb')).exitCode,0);
+    assert.deepEqual(await workspace.read('/project-999.pb'),unchanged);
+    assert.equal(requests.filter(p=>p.startsWith('/canvas/v5/canvases?')||p==='/canvas/v5/canvases').length,8);
+  }finally{await workspace.dispose()}
+});
+
+test('sticker manifest errors explain the required shapes before cloud access',async()=>{
+  const workspace=new Workspace(new CricutCloudClient({getAuth:()=>{throw Error('Unexpected cloud access')}}));
+  try{
+    await workspace.write('/empty.json',new TextEncoder().encode('{}'));
+    const build=await workspace.exec('cricut stickers build /empty.json /sheets');
+    assert.notEqual(build.exitCode,0);assert.match(build.stderr,/imageId.*imageUuid/);
+    const layout=await workspace.exec('cricut stickers layout /empty.json');
+    assert.notEqual(layout.exitCode,0);assert.match(layout.stderr,/JSON array/);
+    await workspace.write('/wrong-keys.json',new TextEncoder().encode(JSON.stringify({name:'Sheet',images:[{name:'Sticker',id:-1,uuid:'x',width:1,height:1}]})));
+    const keys=await workspace.exec('cricut stickers build /wrong-keys.json /sheets');
+    assert.notEqual(keys.exitCode,0);assert.match(keys.stderr,/not id and uuid/);
+    assert.notEqual((await workspace.exec('test -e /sheets')).exitCode,0);
+    assert.match((await workspace.exec('cricut stickers build --help')).stdout,/imageId/);
+  }finally{await workspace.dispose()}
 });

@@ -25,9 +25,8 @@ export class Workspace {
     this.#shell = new Shell({
       fs: this.#fs, cwd: "/", env: {}
     }).use(baseAgentCommands()).use(toolcraftCommands({ ...commands, children: commands.children
-      .filter(child => child.name !== "auth" && child.name !== "paths")
+      .filter(child => child.name !== "auth")
       .map(child => child.kind === "group" ? { ...child, children: child.children.filter(command =>
-        !(child.name === "stickers" && ["preview", "nest"].includes(command.name)) &&
         !(child.name === "native" && command.name === "status")) } : child) }))
       .use(imagemagickPlugin({ replace: true }))
       .use(ffmpegCommands())

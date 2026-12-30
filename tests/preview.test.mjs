@@ -142,6 +142,16 @@ test("client preview is read-only and rejects cached print artwork from another 
   await assert.rejects(client.previewStickerPix(f.canvas), /cached stroke/);
 });
 
+test("missing cloud print assets identify the exact reference without substituting a preview", async () => {
+  let requests=0, cancelled=false;
+  const client=new CricutCloudClient({getAuth:()=>({accessToken:"secret"}),fetch:async()=>{
+    if(++requests===1)return Response.json({layerFillUrl:"https://assets.cricut.com/missing.png"});
+    return new Response(new ReadableStream({cancel(){cancelled=true}}),{status:400});
+  }});
+  await assert.rejects(client.getImageFill(-123,"image-uuid","path.print.png"),/print bitmap -123\/image-uuid\/path.print.png: HTTP 400/);
+  assert.equal(requests,2);assert.equal(cancelled,true);
+});
+
 test("preflight rejects incompatible intents, appearance and duplicate graphic identities", () => {
   for (const mutate of [
     f => { f.canvas.Artboards[0].Intent.FilterIds = ['F474']; },

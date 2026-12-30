@@ -181,7 +181,7 @@ const packed = nestStickerPixSheets(canvases, artwork, true)
 `geometryOk` excludes spacing, and `overlappingBounds` identifies pairs that need
 contour verification. Neither field alone proves a sheet safe. `client.checkStickerPix`,
 CLI `stickers check`, and StickerPix cloud saves verify actual contours when
-bounding boxes overlap. This requires network reads and the native path helper.
+bounding boxes overlap. This requires network reads and the portable path codec.
 Use `preview` to check artwork and caches on every sheet, including rectangle layouts.
 Do image replacements before nesting: `replace` requires nonoverlapping outer
 bounds and deliberately refuses nested sheets it cannot verify from geometry alone.
@@ -211,11 +211,12 @@ print/border cache and gives the replacement fresh graphic IDs. Other stickers
 stay unchanged. An overlap or unsafe size fails without saving a file. Both
 `replace` and `preview` refuse to overwrite existing output.
 
-`preview` reads Cricut's actual print PNGs and decodes the native cut paths using
-the official installed path helper. It does not launch or automate Design Space.
-The helper is found in `~/Applications` or `/Applications` on macOS. On other
-installations, set `CRICUT_PATH_OPERATION` to its executable. Path decoding also
-needs a valid Cricut session for account-specific settings.
+`preview` reads Cricut's actual print PNGs and decodes the native cut paths with
+an in-process codec that runs on Linux, macOS and Windows. It does not launch
+Design Space. Path decoding needs the authenticated account's settings. The
+magenta cut guide is only in the proof, never in uploaded print artwork. Stored
+border contours are displayed when present. Otherwise the border is derived
+from the source contour and declared width, which the report identifies.
 
 The proof checks actual PNG dimensions against metadata, artwork alpha against the native path, connected outer borders,
 cached print artwork, and any saved border outlines. It requires at least 97%
@@ -225,7 +226,7 @@ adjustments, hidden contours and cache transforms fail explicitly. Every source 
 exactly one closed contour, no holes and no disconnected pieces. Nested layouts reserve
 both the generated border and accepted cached border when those differ within tolerance. Native solid fills,
 artwork strokes, conflicting artboard intents and duplicate graphic IDs are rejected.
-Every sticker must form one connected outer piece. A gray edge shows the cut boundary in the
+Every sticker must form one connected outer piece. A magenta edge shows the cut boundary in the
 300 DPI PNG. **This is a layout proof, not calibrated printer artwork or a device
 job.** Its result includes `deviceJob: false` and `physicalCutVerified: false`.
 Full vector bounds are checked before raster clipping, allowing the two-source-pixel
@@ -402,26 +403,25 @@ print, material cut, licensing entitlement or physical machine behavior.
 
 ## Native cut paths
 
-Path encryption and decoding require Cricut's installed `CricutPathOperation`
-executable. On macOS the SDK checks the standard Design Space application path.
-Set `CRICUT_PATH_OPERATION` to its actual executable path elsewhere. The executable
-is supplied by Cricut and is not bundled in this package.
+Path encryption and decoding use the portable SDK codec, with no desktop binary
+or subprocess. It implements the account-key envelope used by Design Space
+10.16.114. Tests include independent helper-generated fixtures and bidirectional
+comparisons with the installed reference helper when available. Malformed
+frames and unsupported key formats are rejected.
 
-`cricut native status --output json` reports the installed helper path, app
-version and native schema version. `directDeviceSupported: false` reflects the
-phone handoff workflow and is not a missing requirement. The helper was tested
-with Design Space 10.16.114. A known different version is rejected before path
-operations. An unidentifiable custom helper is reported as unverified. Protobuf
-encoding/decoding does not require the helper or an app installation.
-
+`cricut native status --output json` still reports the installed desktop version
+and schema for local interoperability checks. A desktop installation is not
+needed to process paths or render supported sticker sheets. The old
+`allowNativeHelper` client option is accepted for compatibility but no helper is
+executed. `directDeviceSupported: false` reflects the phone handoff workflow.
 ```sh
 cricut native status --output json
 cricut paths encrypt authored-paths.json --destination encrypted.json
 cricut paths parse encrypted.json --destination decoded.json
 ```
 
-Each input is a JSON array of authored path strings. The helper performs no artwork
-generation or automatic welding. The SDK checks framed responses and preserves
+Each input is a JSON array of authored path strings. The codec performs no artwork
+generation or automatic welding. The SDK checks encoded frames and preserves
 input order. These commands do not start a physical cut.
 
 ## Upgrading from 0.3
@@ -538,16 +538,13 @@ The SDK defaults to disk. `createCricutSDK({ fs })` accepts a Toolcraft filesyst
 adapter. Binary operations require `readBytes`, and sheet creation and nesting
 require `mkdir` and `rm`. Nesting resolves relative sheet paths from the manifest
 directory within that adapter. Hosted commands use SafeFS memory and have no host
-filesystem or general network capability. Auth login, proprietary path operations,
-`stickers preview`, `stickers nest`, and host-inspecting `native status` stay local.
-Static `api schema` metadata remains available. The hosted client sets
-`allowNativeHelper: false` (the SDK default is true). Geometry checks, image uploads
-and cloud project operations work remotely for sheets with separated sticker
-bounds. Checks and cloud saves reject overlapping bounds that need contour proof,
-before fetching artwork or writing cloud data. ImageMagick previews remain available;
-they do not prove cut outlines. Canvas updates require `--expected original.pb`,
-reject stale edits and verify the saved result, but are not atomic on Cricut's API.
-Printing, calibration and cutting remain in Design Space.
+filesystem or general network capability.
+`stickers preview`, `stickers nest`, and `paths` run inside the hosted command
+adapter. Native path decoding is in-process, with credentials and account keys
+kept outside the workspace. Desktop login and host-inspecting `native status`
+stay local. Geometry checks, image uploads and cloud reads/saves are available.
+Unsupported bitmap adjustments, hidden contours or native shapes are rejected
+rather than presented as verified previews.
 
 The packaged [Cricut skill](skills/cricut/SKILL.md) is also served as MCP instructions
 and an authenticated skill resource.

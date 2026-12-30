@@ -162,18 +162,19 @@ test('nest uses virtual cwd and manifest paths, writes binary proofs and preserv
   } finally { await shell.dispose(); await fs.destroy(); }
 });
 
-test('headless clients reject contour-dependent checks and saves before fetching artwork or writing', async () => {
+test('headless clients verify real contour clearance before cloud writes', async () => {
   const f = fixture([rectangle, rectangle], .5, .5);
-  const canvas = f.canvases[0];
-  const calls = [];
+  const canvas = f.canvases[0], calls = [];
   const client = new CricutCloudClient({ allowNativeHelper: false, getAuth: () => ({ accessToken: 'fixture' }), fetch: async (_url, init) => {
     calls.push(init.method); return Response.json({ canvasId: 'new' });
   } });
+  client.getStickerPixArtwork = async () => f.artwork;
   assert.equal((await client.checkStickerPix(canvas)).ok, true);
   await client.createCanvas(canvas);
   assert.deepEqual(calls, ['POST']);
   calls.length = 0;
   const original = structuredClone(canvas);
+  assert.equal((await client.previewStickerPix(original)).report.ok, true);
   const [a, b] = canvas.CanvasRootGraphic.GraphicContainer.Children;
   b.Transform = structuredClone(a.Transform);
   assert.equal(validateStickerPix(canvas).geometryOk, true);
@@ -181,9 +182,7 @@ test('headless clients reject contour-dependent checks and saves before fetching
   for (const operation of [
     () => client.checkStickerPix(canvas),
     () => client.createCanvas(canvas),
-    () => client.updateCanvas('saved', canvas, original),
-    () => client.previewStickerPix(original),
-  ]) await assert.rejects(operation(), /Contour proof requires the native path helper/);
-  await assert.rejects(client.cutPaths(['encoded'], 'parse'), /Native path operations are disabled/);
+    () => client.updateCanvas('saved', canvas, original)
+  ]) await assert.rejects(operation(), /contours overlap|clearance/);
   assert.deepEqual(calls, []);
 });

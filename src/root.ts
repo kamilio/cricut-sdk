@@ -21,7 +21,7 @@ export function createRoot(client = new CricutCloudClient()) {
   return defineGroup({ name: "cricut", description: "Cricut Design Space cloud projects and Print Then Cut artwork", children: [
     defineGroup({ name: "stickers", description: "Build and check StickerPix Print + Cut sheets without the desktop app", children: [
       defineCommand({ name: "requirements", description: "Show verified StickerPix sheet limits and conservative placement clearances", params: S.Object({}), handler: async () => STICKERPIX }),
-      defineCommand({ name: "layout", description: "Pack outer cut sizes in inches, trying quarter-turns and multiple arrangements without shrinking", positional: ["file"], params: S.Object({ file }), handler: async ({ params, fs }) => layoutStickerPix(JSON.parse(await fs.readFile(params.file, "utf8"))) }),
+      defineCommand({ name: "layout", description: "Pack outer cut sizes in inches, trying quarter-turns and multiple arrangements without shrinking", positional: ["file"], params: S.Object({ file: S.String({ minLength: 1, description: 'JSON file containing an array: [{"name":"Sticker","width":1,"height":1.2}]. Sizes include the cut border, in inches.' }) }), handler: async ({ params, fs }) => layoutStickerPix(JSON.parse(await fs.readFile(params.file, "utf8"))) }),
       defineCommand({ name: "check", description: "Check native SDK StickerPix sheet geometry, borders, spacing and print resolution", positional: ["file"], params: S.Object({ file }), handler: async ({ params, fs }) => {
         return client.checkStickerPix(await canvasFile(params.file, fs));
       } }),
@@ -65,9 +65,12 @@ export function createRoot(client = new CricutCloudClient()) {
         await fs.writeFile(params.destination, encodeCanvas(result), { flag: "wx" });
         return { output: params.destination, ...validateStickerPix(result) };
       } }),
-      defineCommand({ name: "build", description: "Build native sheets from a manifest of uploaded images into a new directory; does not save cloud projects or print", positional: ["file", "destination"], params: S.Object({ file, destination: file }), handler: async ({ params, fs }) => {
+      defineCommand({ name: "build", description: "Build native sheets from a manifest of uploaded images into a new directory; does not save cloud projects or print", positional: ["file", "destination"], params: S.Object({ file: S.String({ minLength: 1, description: 'JSON manifest: {"name":"Sheet","images":[{"name":"Sticker","imageId":-123,"imageUuid":"upload-uuid","width":1,"height":1.2}]}. Artwork dimensions are in inches, before adding the cut border.' }), destination: file }), handler: async ({ params, fs }) => {
         const manifest = JSON.parse(await fs.readFile(params.file, "utf8"));
-        assert(typeof manifest.name === "string" && manifest.name.trim() && Array.isArray(manifest.images) && manifest.images.length, "Manifest needs name and images");
+        assert(manifest && typeof manifest.name === "string" && manifest.name.trim() && Array.isArray(manifest.images) && manifest.images.length,
+          'Manifest needs name and images: {"name":"Sheet","images":[{"name":"Sticker","imageId":-123,"imageUuid":"upload-uuid","width":1,"height":1.2}]}');
+        assert(manifest.images.every((item: Record<string, unknown>) => item && Number.isSafeInteger(item.imageId) && item.imageId !== 0 && typeof item.imageUuid === "string" && item.imageUuid.trim()),
+          "Each image needs imageId (nonzero integer) and imageUuid from images upload; use these field names, not id and uuid");
         // Validate sizes before network reads or creating output files.
         layoutStickerPix(manifest.images.map((item: import("./stickerpix.js").StickerLayoutItem) => ({ ...item, width: item.width + 2 * STICKERPIX.border, height: item.height + 2 * STICKERPIX.border })));
         const auth = await client.getAuth();
@@ -111,7 +114,7 @@ export function createRoot(client = new CricutCloudClient()) {
     ] }),
     defineGroup({ name: "images", description: "Upload and inspect Print Then Cut artwork", children: [
       defineCommand({ name: "delete", description: "Remove an uploaded image from the library and delete its native file", params: S.Object({ id: S.Number({ jsonType: "integer", maximum: -1 }), uuid: id }), handler: async ({ params }) => { await client.deleteImage(params.id, params.uuid); return { imageId: params.id, deleted: true }; } }),
-      defineCommand({ name: "upload", description: "Upload a transparent PNG as a Print Then Cut image", positional: ["file"], params: S.Object({ file, name: S.Optional(S.String()) }), handler: async ({ params, fs }) => {
+      defineCommand({ name: "upload", description: "Upload a PNG as a Print Then Cut image, preserving backgrounds and transparency", positional: ["file"], params: S.Object({ file, name: S.Optional(S.String()) }), handler: async ({ params, fs }) => {
         assert(fs.readBytes, "The filesystem adapter must support binary reads");
         return client.uploadImage(new Blob([Uint8Array.from(await fs.readBytes(params.file))], { type: "image/png" }), params.name || basename(params.file));
       } }),
@@ -123,7 +126,7 @@ export function createRoot(client = new CricutCloudClient()) {
       defineCommand({ name: "identify", description: "Resolve a legacy canvas ID to its project", positional: ["canvasId"], params: S.Object({ canvasId: S.Number({ jsonType: "integer", minimum: 1 }) }), handler: async ({ params }) => { const projectId = await client.getProjectId(params.canvasId); return { projectId, url: projectUrl(projectId) }; } }),
       defineCommand({ name: "link", description: "Produce an opening link without launching the app", positional: ["id"], params: S.Object({ id }), handler: async ({ params }) => ({ url: projectUrl(params.id) }) })
     ] }),
-    defineGroup({ name: "paths", description: "Encrypt or decode authored paths using the installed Cricut path helper", children: [
+    defineGroup({ name: "paths", description: "Encrypt or decode native Cricut paths with the portable in-process codec", children: [
       ...(["encrypt", "parse"] as const).map(operation => defineCommand({ name: operation, description: `${operation} a JSON array of path strings`, positional: ["file"], params: S.Object({ file, destination: S.Optional(file) }), handler: async ({ params, fs }) => {
         const paths = await client.cutPaths(JSON.parse(await fs.readFile(params.file, "utf8")), operation);
         if (params.destination) { await fs.writeFile(params.destination, JSON.stringify(paths, null, 2), { flag: "wx" }); return { output: params.destination }; }

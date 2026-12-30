@@ -26,40 +26,7 @@ export function nativeCompatibility() {
     helperVersionVerified: appVersion === TESTED_DESIGN_SPACE_VERSION, directDeviceSupported: false };
 }
 const protocol = protobuf.Root.fromJSON(descriptor).resolveAll();
-const pathProtocol = protobuf.parse(`syntax="proto3";
-message Settings { string setting1=1; string setting2=2; string settings1=3; string settings2=4; string settings3=5; string settings4=6; string settings5=7; string settings6=8; string settings7=9; string settings8=10; string settings9=11; string settings10=12; string settings11=13; }
-message Paths { repeated string pathData=1; }
-message PathMessage { string logId=2; Settings userSettings=3; string responseError=5; Paths encrypt=18; Paths encrypted=19; Paths parse=34; Paths parsed=35; }
-`).root.lookupType("PathMessage");
-
-export function processCutPaths(paths: string[], settings: NativeRecord, operation: "encrypt" | "parse"): string[] {
-  assert(operation === "encrypt" || operation === "parse", "Path operation must be encrypt or parse");
-  assert(Array.isArray(paths) && paths.length > 0 && paths.every(path => typeof path === "string" && path.trim()), "Supply nonempty path strings");
-  const bytes = pathProtocol.encode(pathProtocol.fromObject({ logId: "PATH_OPERATION", userSettings: settings, [operation]: { pathData: paths } })).finish();
-  const header = Buffer.alloc(4); header.writeUInt32LE(bytes.length);
-  const compatibility = nativeCompatibility(), executable = compatibility.helperPath;
-  assert(executable, "Install Design Space or set CRICUT_PATH_OPERATION to its path helper executable");
-  assert(!compatibility.appVersion || compatibility.helperVersionVerified,
-    `Installed Design Space ${compatibility.appVersion} differs from tested ${TESTED_DESIGN_SPACE_VERSION}; revalidate the helper before using it`);
-  let output: Buffer;
-  try {
-    output = execFileSync(executable, [], { input: Buffer.concat([header, bytes]), timeout: 10000,
-      maxBuffer: 64 * 1024 * 1024, stdio: ["pipe", "pipe", "pipe"] });
-  } catch {
-    throw new Error("Cricut path helper failed. Install Design Space or set CRICUT_PATH_OPERATION to its executable");
-  }
-  assert(output.length >= 4 && output.readUInt32LE(0) === output.length - 4, "Invalid Cricut path response frame");
-  const result = pathProtocol.toObject(pathProtocol.decode(output.subarray(4)));
-  assert(!result.responseError, "Cricut path helper rejected the paths");
-  const values = result[operation === "encrypt" ? "encrypted" : "parsed"]?.pathData;
-  assert(Array.isArray(values) && values.length === paths.length && values.every(value => typeof value === "string" && value.length > 0), "Incomplete Cricut path response");
-  return operation === "parse" ? values.map((value: string) => {
-    if (!value.startsWith("[")) return value;
-    const parsed = JSON.parse(value);
-    assert(Array.isArray(parsed) && parsed.length > 1 && parsed.slice(1).every(part => typeof part === "string" || (typeof part === "number" && Number.isFinite(part))), "Malformed parsed Cricut path");
-    return parsed.slice(1).join(" ");
-  }) : values;
-}
+export { processCutPaths } from "./cut-paths.js";
 
 export function roundedCardPath(size: number, radius: number): string {
   assert(Number.isFinite(size) && Number.isFinite(radius) && size > 0 && radius > 0 && radius <= size / 2, "Card size and radius must be finite positive numbers");

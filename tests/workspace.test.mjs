@@ -195,7 +195,7 @@ test('workspace pulls an existing project and previews its cut contours while pr
     if(path==='/canvas/v5/canvases')return Response.json({canvases:[{canvasId:'existing',name:original.CanvasName}]});
     if(path==='/canvas/v5/canvases/existing')return new Response(encodeCanvas(original),{headers:{'content-type':CANVAS_MEDIA_TYPE}});
     if(path==='/canvas/v5/images/-1/uploaded')return new Response(encodeNative('ImageBody',image),{headers:{'content-type':IMAGE_MEDIA_TYPE}});
-    if(path==='/canvas/v5/images/-1/uploaded/layerfillUrl/print.png')return Response.json({layerFillUrl:'https://assets.cricut.com/print.png'});
+    if(['/canvas/v5/images/-1/uploaded/layerfillUrl/print.png','/canvas/v5/images/-1/00000000-0000-0000-0000-000000000000/layerfillUrl/print.png'].includes(path))return Response.json({layerFillUrl:'https://assets.cricut.com/print.png'});
     if(path==='/v4/Users/Settings')return Response.json(settings);
     if(path==='/imagegenerator/v3/uploads/images'){uploaded=Buffer.from(await init.body.get('image').arrayBuffer());return Response.json({image_id:-1,image_uuid:'uploaded'})}
     throw Error('Unexpected request');
@@ -208,6 +208,12 @@ test('workspace pulls an existing project and previews its cut contours while pr
     assert.deepEqual(Buffer.from(await workspace.read('/project/original.pb')),Buffer.from(encodeCanvas(original)));
     await run('cricut native decode /project/original.pb --destination /project/canvas.json');
     assert.equal(JSON.parse(new TextDecoder().decode(await workspace.read('/project/canvas.json'))).CanvasName,'Background cards');
+    await run('cricut images fill /project/print.png --id=-1 --uuid uploaded --file-name print.png');
+    assert.deepEqual(Buffer.from(await workspace.read('/project/print.png')),sourcePng);
+    await run('cricut images fill /project/legacy.png --id=-1 --file-name print.png');
+    assert.deepEqual(Buffer.from(await workspace.read('/project/legacy.png')),sourcePng);
+    assert.notEqual((await workspace.exec('cricut images fill /project/print.png --id=-1 --uuid uploaded --file-name print.png')).exitCode,0);
+    assert.deepEqual(Buffer.from(await workspace.read('/project/print.png')),sourcePng);
     const report=JSON.parse(await run('cricut stickers preview /project/original.pb /project/cuts.png --output json'));
     assert.equal(report.ok,true);
     const proof=PNG.sync.read(Buffer.from(await workspace.read('/project/cuts.png')));

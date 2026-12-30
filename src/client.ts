@@ -159,7 +159,10 @@ export class CricutCloudClient {
 
   /** Download the print bitmap referenced by a native upload. Never send auth to its CDN. */
   async getImageFill(imageId: number, imageUuid: string, fileName: string): Promise<Uint8Array> {
-    const result = await (await this.request(`/canvas/v5/images/${segment(imageId)}/${segment(imageUuid)}/layerfillUrl/${segment(fileName)}`)).json();
+    assert(Number.isSafeInteger(imageId) && imageId !== 0, "A nonzero image ID is required");
+    // Legacy canvases store an empty image UUID. Design Space resolves those
+    // image IDs through the same endpoint using EmptyGuid().
+    const result = await (await this.request(`/canvas/v5/images/${segment(imageId)}/${segment(imageUuid || "00000000-0000-0000-0000-000000000000")}/layerfillUrl/${segment(fileName)}`)).json();
     let url: URL;
     try { url = new URL(result.layerFillUrl); } catch { throw new Error("Cricut returned no valid print bitmap URL"); }
     assert(url.protocol === "https:" && (url.hostname === "cricut.com" || url.hostname.endsWith(".cricut.com")) &&

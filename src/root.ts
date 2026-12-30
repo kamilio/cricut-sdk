@@ -113,6 +113,13 @@ export function createRoot(client = new CricutCloudClient()) {
       defineCommand({ name: "preview", description: "Set the canvas preview image", positional: ["id", "file"], params: S.Object({ id, file }), handler: async ({ params, fs }) => { assert(fs.readBytes, "The filesystem adapter must support binary reads"); await client.setPreview(params.id, new Blob([Uint8Array.from(await fs.readBytes(params.file))], { type: /\.jpe?g$/i.test(params.file) ? "image/jpeg" : "image/png" })); return { canvasId: params.id }; } })
     ] }),
     defineGroup({ name: "images", description: "Upload and inspect Print Then Cut artwork", children: [
+      defineCommand({ name: "fill", description: "Download the exact print PNG referenced by native bitmap metadata into the filesystem", positional: ["destination"], params: S.Object({ destination: file,
+        id: S.Number({ jsonType: "integer", description: "ImageSourceId from the native layer" }),
+        uuid: S.String({ default: "", description: "ImageSourceUuid from the native layer, omitted for legacy images" }),
+        fileName: S.String({ minLength: 1, description: "PrintMetaData.FileName from the native bitmap fill" }) }), handler: async ({ params, fs }) => {
+        await fs.writeFile(params.destination, await client.getImageFill(params.id, params.uuid, params.fileName), { flag: "wx" });
+        return { output: params.destination };
+      } }),
       defineCommand({ name: "delete", description: "Remove an uploaded image from the library and delete its native file", params: S.Object({ id: S.Number({ jsonType: "integer", maximum: -1 }), uuid: id }), handler: async ({ params }) => { await client.deleteImage(params.id, params.uuid); return { imageId: params.id, deleted: true }; } }),
       defineCommand({ name: "upload", description: "Upload a PNG as a Print Then Cut image, preserving backgrounds and transparency", positional: ["file"], params: S.Object({ file, name: S.Optional(S.String()) }), handler: async ({ params, fs }) => {
         assert(fs.readBytes, "The filesystem adapter must support binary reads");

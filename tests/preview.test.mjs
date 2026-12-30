@@ -152,6 +152,16 @@ test("missing cloud print assets identify the exact reference without substituti
   assert.equal(requests,2);assert.equal(cancelled,true);
 });
 
+test("legacy bitmap references resolve their empty UUID using Design Space's empty GUID", async () => {
+  const f=fixture();let path;
+  const client=new CricutCloudClient({getAuth:()=>({accessToken:"secret"}),fetch:async url=>{
+    if(new URL(url).hostname==="apis.cricut.com"){path=new URL(url).pathname;return Response.json({layerFillUrl:"https://assets.cricut.com/print.png"})}
+    return new Response(f.png,{headers:{"content-type":"image/png"}});
+  }});
+  assert.deepEqual(await client.getImageFill(-123,"","OriginalImage.PNG"),new Uint8Array(f.png));
+  assert.equal(path,"/canvas/v5/images/-123/00000000-0000-0000-0000-000000000000/layerfillUrl/OriginalImage.PNG");
+});
+
 test("preflight rejects incompatible intents, appearance and duplicate graphic identities", () => {
   for (const mutate of [
     f => { f.canvas.Artboards[0].Intent.FilterIds = ['F474']; },

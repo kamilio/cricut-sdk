@@ -281,6 +281,7 @@ cricut canvases delete CANVAS_UUID
 
 cricut images upload artwork.png --name 'Artwork' --output json
 cricut images get --id=-123 --uuid IMAGE_UUID --destination image.pb
+cricut images fill print.png --id=-123 --uuid IMAGE_UUID --file-name path.print.png
 cricut images delete --id=-123 --uuid IMAGE_UUID
 
 cricut projects identify LEGACY_NUMERIC_CANVAS_ID --output json
@@ -290,6 +291,11 @@ cricut projects delete PROJECT_ID
 cricut api map --output json
 cricut api schema CanvasBody --output json
 ```
+
+`images fill` downloads the exact print PNG, preserving its background and
+transparency. Read the image ID, UUID and `PrintMetaData.FileName` from the native
+project. Omit `--uuid` for legacy images whose native UUID is empty. Downloads
+write only to the local filesystem and refuse to overwrite existing files.
 
 `canvases list` returns one page and `nextStart`. Continue until `nextStart` is null
 or absent. Negative uploaded image IDs are valid. Canvas UUIDs, legacy numeric

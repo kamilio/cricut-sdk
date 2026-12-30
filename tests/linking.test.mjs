@@ -32,6 +32,7 @@ async function fixture(run) {
 }
 
 test('Cricut linking exchanges a PKCE-bound code after restart and stores only owner credentials',()=>fixture(async f=>{
+  assert.equal(f.response.headers.get('referrer-policy'),'same-origin');
   let exchanges=0;
   globalThis.fetch=async(url,init)=>{
     exchanges++;
@@ -64,6 +65,7 @@ test('Cricut linking rejects foreign origins, cookies, callbacks, state and expi
     assert.equal(result.status,400);
   };
   await reject(f.request({}, {origin:'https://attacker.example'}));
+  await reject(f.request({}, {origin:'null'}));
   await reject(f.request({}, {cookie:'wrong=cookie'}));
   await reject(f.request({csrf:'wrong'}));
   for(const url of [

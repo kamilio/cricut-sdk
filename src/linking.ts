@@ -106,7 +106,8 @@ function page(transaction: string, csrf: string, login: string, clientCallback: 
     <form method="post" action="${path}"><input type="hidden" name="transaction" value="${escape(transaction)}"><input type="hidden" name="csrf" value="${escape(csrf)}"><label for="callback">3. Paste the return address</label><textarea id="callback" name="callback" required autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://cricut.com/callback?code=…&amp;state=…"></textarea><button type="submit">Connect Cricut</button></form>
     <footer><p class="hint">Only the Cricut account assigned to this private server can connect. You’ll return to the app that started this connection.</p></footer></main></body></html>`, {
     status: error ? 400 : 200,
-    headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "no-referrer",
+    // Chrome sends Origin: null on form POSTs under no-referrer, failing our origin check.
+    headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "same-origin",
       "content-security-policy": `default-src 'none'; style-src 'unsafe-inline'; form-action 'self' ${new URL(clientCallback).origin}; base-uri 'none'; frame-ancestors 'none'`,
       "x-content-type-options": "nosniff", ...extraHeaders }
   });

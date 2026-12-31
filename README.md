@@ -24,6 +24,10 @@ selection and print/cut execution belong to the phone app.
 
 Requires Node 22.13 or later.
 
+The alpha-mask WebAssembly kernel is checked in, so normal builds need no Rust
+toolchain. After changing `native/alpha-mask/lib.rs`, install Rust 1.96.1 with the
+`wasm32-unknown-unknown` target and run `npm run build:alpha` to regenerate it.
+
 ```sh
 npm ci
 npm test

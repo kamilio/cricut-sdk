@@ -3,7 +3,7 @@ import { createCipheriv, createDecipheriv, randomBytes, randomInt } from "node:c
 import type { NativeRecord } from "./types.js";
 
 function base64(value: unknown): Buffer {
-  assert(typeof value === "string" && value.length > 0 && value.length % 4 === 0 && /^[A-Za-z0-9+/]*={0,2}$/.test(value), "Invalid encoded Cricut path data");
+  assert(typeof value === "string" && value.length > 0, "Invalid encoded Cricut path data");
   const bytes = Buffer.from(value, "base64");
   assert(bytes.toString("base64") === value, "Invalid encoded Cricut path data");
   return bytes;

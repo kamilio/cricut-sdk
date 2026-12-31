@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { isDeepStrictEqual } from "node:util";
-import { PNG } from "pngjs";
 import jpeg from "jpeg-js";
+import { readPng } from "./png.js";
 import { resolveAuth } from "./auth.js";
 import { decodeCanvas, decodeImage, encodeCanvas, processCutPaths } from "./native.js";
 import { validateStickerPix } from "./stickerpix.js";
@@ -287,7 +287,7 @@ const defaultImageFill = CricutCloudClient.prototype.getImageFill;
 export function projectUrl(projectId: string): string { return `https://design.cricut.com/landing/project-detail/${segment(projectId)}`; }
 
 
-async function validateImage(image: Blob): Promise<PNG | undefined> {
+async function validateImage(image: Blob) {
   const bytes = Buffer.from(await image.arrayBuffer());
   if (image.type === "image/png") return validatePng(bytes);
   else {
@@ -299,10 +299,10 @@ async function validateImage(image: Blob): Promise<PNG | undefined> {
   }
 }
 
-function validatePng(bytes: Buffer): PNG {
+function validatePng(bytes: Buffer) {
   assert(bytes.length >= 33 && bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) &&
     bytes.toString("ascii", 12, 16) === "IHDR" && bytes.readUInt32BE(16) > 0 && bytes.readUInt32BE(20) > 0,
     "The file is not a PNG with valid dimensions");
-  try { return PNG.sync.read(bytes); }
+  try { return readPng(bytes); }
   catch { throw new Error("The file is not a PNG with valid pixel data and checksums"); }
 }

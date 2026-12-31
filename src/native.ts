@@ -90,9 +90,12 @@ function validateNative(type: protobuf.Type, value: NativeRecord, depth = 0): vo
 
 function nativeBytes(value: unknown): Uint8Array {
   if (value instanceof Uint8Array) return value;
-  assert(typeof value === "string" && /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value), "Native bytes must be Uint8Array or canonical base64");
+  assert(typeof value === "string", "Native bytes must be Uint8Array or canonical base64");
   const bytes = Buffer.from(value, "base64");
-  assert(bytes.toString("base64") === value, "Native bytes must be canonical base64");
+  if (bytes.toString("base64") !== value) {
+    assert(/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value), "Native bytes must be Uint8Array or canonical base64");
+    assert(false, "Native bytes must be canonical base64");
+  }
   return bytes;
 }
 
@@ -124,8 +127,8 @@ export function decodeNative<T extends NativeRecord = NativeRecord>(name: string
   validateNative(type, value);
   return value as T;
 }
-export function encodeCanvas(canvas: Canvas): Uint8Array {
-  const bytes = encodeNative("CanvasBody", canvas);
+export function validateCanvas(canvas: Canvas): void {
+  validateNative(nativeType("CanvasBody"), canvas);
   const ids = new Set<string>();
   const visit = (graphic: Graphic) => {
     assert(typeof graphic.GraphicId === "string" && graphic.GraphicId.trim() && !ids.has(graphic.GraphicId),
@@ -134,7 +137,12 @@ export function encodeCanvas(canvas: Canvas): Uint8Array {
     for (const child of graphic.GraphicContainer?.Children || []) visit(child);
   };
   if (canvas.CanvasRootGraphic) visit(canvas.CanvasRootGraphic);
-  return bytes;
+}
+export function encodeCanvas(canvas: Canvas): Uint8Array {
+  validateCanvas(canvas);
+  const type = nativeType("CanvasBody"), message = type.fromObject(canvas);
+  copyUnknowns(type, canvas, message as NativeRecord, true);
+  return type.encode(message).finish();
 }
 export const decodeCanvas = (bytes: Uint8Array) => decodeNative<Canvas>("CanvasBody", bytes);
 export const decodeImage = (bytes: Uint8Array) => decodeNative<ImageBody>("ImageBody", bytes);

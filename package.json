@@ -33,7 +33,8 @@
     "skills"
   ],
   "scripts": {
-    "build": "tsc",
+    "build": "tsc && node -e \"require('node:fs').copyFileSync('src/alpha-mask.wasm', 'dist/alpha-mask.wasm')\"",
+    "build:alpha": "node scripts/build-alpha.mjs",
     "check": "tsc --noEmit",
     "test": "npm run build && npm run test:types && node --test tests/*.test.mjs",
     "prepare": "npm run build",
@@ -41,9 +42,10 @@
     "start": "node dist/serve.js"
   },
   "dependencies": {
+    "@napi-rs/image": "1.17.1",
     "@poe-platform/safe-bash": "1.0.1173",
     "@poe-platform/safe-fs": "1.0.1173",
-    "@resvg/resvg-js": "^2.6.2",
+    "@resvg/resvg-js": "2.6.2",
     "classic-level": "^3.0.0",
     "dotenv": "^17.2.1",
     "jpeg-js": "^0.4.4",

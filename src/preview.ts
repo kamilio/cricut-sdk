@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { Resvg } from "@resvg/resvg-js";
 import { PNG } from "pngjs";
 import { isDeepStrictEqual } from "node:util";
+import { createAlphaSampler } from "./alpha-mask.js";
+import { readPng } from "./png.js";
 import { validateStickerPix, STICKERPIX } from "./stickerpix.js";
 import type { Canvas, Graphic, NativeLayer, NativeRecord } from "./types.js";
 
@@ -82,9 +84,9 @@ function svg(width: number, height: number, viewbox: string, body: string): stri
 function bitmap(href: string, width: number, height: number, x = 0, y = 0): string {
   return `<image x="${x}" y="${y}" width="${width}" height="${height}" preserveAspectRatio="none" href="${href}"/>`;
 }
-function path(value: string, fillRule: string): string {
+function path(value: string, fillRule: string, sx = 1, sy = 1, expectedContours?: number): string {
   assert(typeof value === "string" && /^[\sMLCQHVSTAZmlcqhvstaz0-9eE.,+\-]+$/.test(value), "Invalid decoded SVG cut path");
-  return `<path d="${transformPath(value, 1, 1)}" fill="black" fill-rule="${fillRule}"/>`;
+  return `<path d="${transformPath(value, sx, sy, expectedContours)}" fill="black" fill-rule="${fillRule}"/>`;
 }
 function raster(source: string, images?: Map<string, Buffer>) {
   const parsed = new Resvg(source, { font: { loadSystemFonts: false } });
@@ -105,7 +107,7 @@ function mask(pixels: Uint8Array, threshold = 128): Uint8Array {
 }
 function agreement(a: Uint8Array, b: Uint8Array): number {
   let intersection = 0, union = 0;
-  for (let i = 0; i < a.length; i++) { intersection += a[i] && b[i] ? 1 : 0; union += a[i] || b[i] ? 1 : 0; }
+  for (let i = 0; i < a.length; i++) { intersection += a[i] & b[i]; union += a[i] | b[i]; }
   return union ? intersection / union : 0;
 }
 
@@ -139,6 +141,23 @@ function components(data: Uint8Array, width: number): number {
   return count;
 }
 
+// Keep the hot pixel loop separate from the renderer to avoid repeated V8 recompilation.
+function borderImage(borderMask: Uint8Array, pw: number, ph: number, borderColor: string): PNG {
+  const borderPng = new PNG({ width: pw, height: ph });
+  const borderPixels = borderPng.data;
+  const color = [1, 3, 5].map(i => parseInt(borderColor.slice(i, i + 2), 16));
+  for (let y = 0, i = 0; y < ph; y++) for (let x = 0; x < pw; x++, i++) {
+    // Magenta edge is a cut guide on the proof only, never printer artwork.
+    const edge = borderMask[i] && (x < 3 || x >= pw - 3 || y < 3 || y >= ph - 3 ||
+      !borderMask[i - 3] || !borderMask[i + 3] || !borderMask[i - pw * 3] || !borderMask[i + pw * 3]);
+    borderPixels[i * 4] = edge ? 218 : color[0];
+    borderPixels[i * 4 + 1] = edge ? 0 : color[1];
+    borderPixels[i * 4 + 2] = edge ? 122 : color[2];
+    borderPixels[i * 4 + 3] = borderMask[i] ? 255 : 0;
+  }
+  return borderPng;
+}
+
 /** Raster layout proof at 300 DPI, not a calibrated JPEG/PLT device job.
  * Compare current artwork to its native path and any stored border cache. */
 export function renderStickerPix(canvas: Canvas, artwork: StickerPixArtwork[]) {
@@ -153,6 +172,7 @@ export function renderStickerPix(canvas: Canvas, artwork: StickerPixArtwork[]) {
   const body: string[] = [];
   const images = new Map<string, Buffer>();
   const footprints: StickerFootprint[] = [];
+  const sampleAlpha = createAlphaSampler();
   for (const [index, g] of groups.entries()) {
     const p = geometry.stickers[index], name = p.name;
     const input = artwork.find(a => a.graphicId === g.GraphicId);
@@ -179,7 +199,7 @@ export function renderStickerPix(canvas: Canvas, artwork: StickerPixArtwork[]) {
     const png = Buffer.from(input.png.buffer, input.png.byteOffset, input.png.byteLength);
     assert(png.length >= 24 && png.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])), `${name}: expected a PNG`);
     // Decode once to reject truncated/corrupt images before the renderer can omit them.
-    const actualPixels = PNG.sync.read(png);
+    const actualPixels = readPng(png);
     const metadata = (fill.PrintMetaData as NativeRecord)?.FillSize as { Width?: number; Height?: number } | undefined;
     if (metadata?.Width !== actualPixels.width || metadata?.Height !== actualPixels.height) errors.push(`${name}: print bitmap dimensions differ from native resolution metadata`);
     const imageTransform = g.GraphicContainer!.Children![0].Transform!;
@@ -205,19 +225,8 @@ export function renderStickerPix(canvas: Canvas, artwork: StickerPixArtwork[]) {
     let printed: Uint8Array;
     if (actualPixels.depth === 8 && size.Width === width && size.Height === height &&
       actualPixels.width === width && actualPixels.height === height) printed = mask(actualPixels.data, 1);
-    else {
-      let alphaPng = png;
-      if (actualPixels.depth === 8) {
-        // Mask interpolation depends only on alpha. Avoid decoding the full-color
-        // PNG again in resvg, while retaining its exact resampling and rounding.
-        const alpha = Buffer.alloc(actualPixels.width * actualPixels.height * 2);
-        for (let i = 0; i < alpha.length / 2; i++) alpha[i * 2 + 1] = actualPixels.data[i * 4 + 3];
-        actualPixels.data = alpha;
-        alphaPng = PNG.sync.write(actualPixels,
-          { inputColorType: 4, colorType: 4, filterType: 0, deflateLevel: 1 });
-      }
-      printed = mask(raster(svg(width, height, viewbox, bitmap(href, size.Width!, size.Height!)), new Map([[href, alphaPng]])).pixels, 1);
-    }
+    else printed = sampleAlpha(actualPixels, size.Width!, size.Height!, width, height) ??
+      mask(raster(svg(width, height, viewbox, bitmap(href, size.Width!, size.Height!)), new Map([[href, png]])).pixels, 1);
     const cut = mask(source.render().pixels);
     const artworkPathOverlap = agreement(printed, cut);
     if (artworkPathOverlap < .97) errors.push(`${name}: artwork and native cut path overlap ${(100 * artworkPathOverlap).toFixed(2)}%, below 97%`);
@@ -230,8 +239,7 @@ export function renderStickerPix(canvas: Canvas, artwork: StickerPixArtwork[]) {
     // Stroke in sheet coordinates so a non-square source retains a uniform border.
     const pw = Math.ceil((w + 2 * b) * 300 / 72), ph = Math.ceil((h + 2 * b) * 300 / 72);
     const box = `${-b} ${-b} ${w + 2 * b} ${h + 2 * b}`;
-    const transformedPath = transformPath(input.cutPath, t.A!, t.D!);
-    const shape = path(transformedPath, rule).replace('/>', ` stroke="black" stroke-width="${2 * b}" stroke-linejoin="round" stroke-linecap="round"/>`);
+    const shape = path(input.cutPath, rule, t.A!, t.D!).replace('/>', ` stroke="black" stroke-width="${2 * b}" stroke-linejoin="round" stroke-linecap="round"/>`);
     const borderMask = mask(raster(svg(pw, ph, box, shape)).pixels);
     fillHoles(borderMask, pw, ph);
     const footprint = borderMask.slice();
@@ -240,7 +248,7 @@ export function renderStickerPix(canvas: Canvas, artwork: StickerPixArtwork[]) {
     if (borderComponents !== 1) errors.push(`${name}: border forms ${borderComponents} separate pieces instead of one sticker`);
     let cachedBorderOverlap: number | null = null;
     if (input.cachedBorderPath !== undefined) {
-      const cachedSvg = new Resvg(svg(pw, ph, box, path(transformPath(input.cachedBorderPath, 1, 1, 1), "nonzero")), { font: { loadSystemFonts: false } });
+      const cachedSvg = new Resvg(svg(pw, ph, box, path(input.cachedBorderPath, "nonzero", 1, 1, 1)), { font: { loadSystemFonts: false } });
       if (!boundsWithin(cachedSvg, -b, -b, w + 2 * b, h + 2 * b, 72 / 300)) errors.push(`${name}: stored border exceeds declared cut bounds`);
       const cached = mask(cachedSvg.render().pixels);
       // Reserve both outlines when their accepted tracing tolerance differs.
@@ -260,18 +268,7 @@ export function renderStickerPix(canvas: Canvas, artwork: StickerPixArtwork[]) {
       const cached = samePath ? cut : mask(cachedSvg.render().pixels);
       if (agreement(cached, cut) < .999) errors.push(`${name}: stored print cut path is stale`);
     }
-    const borderPng = new PNG({ width: pw, height: ph });
-    const color = [1, 3, 5].map(i => parseInt(border.Color.slice(i, i + 2), 16));
-    for (let i = 0; i < borderMask.length; i++) {
-      // Magenta edge is a cut guide on the proof only, never printer artwork.
-      const x = i % pw;
-      const edge = borderMask[i] && (x < 3 || x >= pw - 3 || i < pw * 3 || i + pw * 3 >= borderMask.length ||
-        !borderMask[i - 3] || !borderMask[i + 3] || !borderMask[i - pw * 3] || !borderMask[i + pw * 3]);
-      borderPng.data[i * 4] = edge ? 218 : color[0];
-      borderPng.data[i * 4 + 1] = edge ? 0 : color[1];
-      borderPng.data[i * 4 + 2] = edge ? 122 : color[2];
-      borderPng.data[i * 4 + 3] = borderMask[i] ? 255 : 0;
-    }
+    const borderPng = borderImage(borderMask, pw, ph, border.Color);
     const gt = g.Transform!;
     const borderHref = `https://preview.invalid/border-${index}.png`;
     images.set(borderHref, PNG.sync.write(borderPng, { filterType: 0, deflateLevel: 1 }));

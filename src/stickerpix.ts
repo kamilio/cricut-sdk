@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { createCanvas, decodeCanvas, encodeCanvas, graphicGroup, identity, placeImage } from "./native.js";
+import { createCanvas, decodeCanvas, encodeCanvas, graphicGroup, identity, placeImage, validateCanvas } from "./native.js";
 import type { Canvas, Graphic, ImageBody, NativeRecord } from "./types.js";
 
 // Design Space 10.16.114 Gemini stickers (F459), verified against saved native projects.
@@ -219,7 +219,7 @@ export function validateStickerPix(canvas: Canvas) {
   require(Array.isArray(board?.ProjectTypes) && board.ProjectTypes.length === 1 && board.ProjectTypes[0] === STICKERPIX.projectType &&
     Array.isArray((board?.Intent as NativeRecord)?.FilterIds) &&
     JSON.stringify((board?.Intent as NativeRecord).FilterIds) === JSON.stringify([STICKERPIX.projectType]), "Artboard intent must match StickerPix F459");
-  try { encodeCanvas(canvas); } catch { errors.push("Invalid native canvas structure or duplicate graphic IDs"); }
+  try { validateCanvas(canvas); } catch { errors.push("Invalid native canvas structure or duplicate graphic IDs"); }
   const unscaled = (g?: Graphic) => {
     const t = g?.Transform;
     return t && t.A === 1 && t.D === 1 && !t.B && !t.C && [t.E ?? 0, t.F ?? 0].every(Number.isFinite);

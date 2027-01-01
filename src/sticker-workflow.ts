@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { basename, dirname, extname, join } from "node:path";
 import type { HandlerFs } from "toolcraft";
-import { CricutCloudClient, CricutHttpError, projectUrl } from "./client.js";
+import { CricutCloudClient, CricutHttpError, projectUrl, artworkFingerprints, canvasArtworkHash } from "./client.js";
 import { decodeCanvas, encodeCanvas } from "./native.js";
 import { createStickerPixSheets, STICKERPIX, type StickerPixItem } from "./stickerpix.js";
 import { extractStickerArtworkInWorker } from "./preview-worker.js";
@@ -15,7 +15,7 @@ type WorkflowImage = Artifact & Omit<ExtractedSticker, "png"> & {
   name: string; width: number; height: number; quantity: number;
   imageId?: number; imageUuid?: string; uploading?: boolean;
 };
-type Sheet = Artifact & { preview: Artifact; report: ReturnType<typeof nestStickerPixSheets>["reports"][number];
+type Sheet = Artifact & { artworkHash?: string; preview: Artifact; report: ReturnType<typeof nestStickerPixSheets>["reports"][number];
   saving?: boolean; saved?: SavedCanvas; previewSet?: boolean; url?: string };
 export type StickerManifest = {
   version: 1; name: string; maxSize: number; keepUpright: boolean;
@@ -26,6 +26,21 @@ export type StickerManifest = {
 export type StickerOptions = { name?: string; maxSize?: number; quantity?: number; keepUpright?: boolean };
 const hash = (bytes: Uint8Array | string) => createHash("sha256").update(bytes).digest("hex");
 const digest = (value: unknown) => hash(JSON.stringify(value));
+// Intrinsic JavaScript Array length boundary, not an application quota.
+export const MAX_STICKER_COPIES = 0xffffffff;
+function finalize<T>(fs: HandlerFs, operation: (fs: HandlerFs) => Promise<T>): Promise<T> {
+  return fs.finalize ? fs.finalize(operation) : operation(fs);
+}
+const alreadyExists = (error: unknown) => !!error && typeof error === "object" && "code" in error && error.code === "EEXIST";
+async function writeExclusive(fs: HandlerFs, file: string, data: string | Uint8Array) {
+  try { await fs.writeFile(file, data, { flag: "wx" }); }
+  catch (error) {
+    // Exclusive-create rejection belongs to another writer. Other failures can
+    // leave our newly created partial output, which must not survive rollback.
+    if (!alreadyExists(error)) await finalize(fs, clean => clean.unlink(file)).catch(() => {});
+    throw error;
+  }
+}
 
 async function noSymlinks(fs: HandlerFs, file: string) {
   for (let current = file;; current = dirname(current)) {
@@ -48,8 +63,8 @@ async function readArtifact(fs: HandlerFs, manifestFile: string, artifact: Artif
 }
 async function atomic(fs: HandlerFs, file: string, data: string) {
   const temporary = `${file}.${randomUUID()}.next`;
-  try { await fs.writeFile(temporary, data, { flag: "wx" }); await fs.rename(temporary, file); }
-  catch (error) { await fs.unlink(temporary).catch(() => {}); throw error; }
+  try { await writeExclusive(fs, temporary, data); await fs.rename(temporary, file); }
+  catch (error) { if (!alreadyExists(error)) await finalize(fs, clean => clean.unlink(temporary)).catch(() => {}); throw error; }
 }
 function dimensions(width: number, height: number, maxSize: number) {
   assert(Number.isFinite(maxSize) && maxSize > 2 * STICKERPIX.border, "maxSize must exceed the 0.16-inch cut border");
@@ -59,7 +74,7 @@ function dimensions(width: number, height: number, maxSize: number) {
 function optionsValid(options: StickerOptions) {
   if (options.name !== undefined) assert(typeof options.name === "string" && options.name.trim(), "A project name is required");
   if (options.maxSize !== undefined) dimensions(1, 1, options.maxSize);
-  if (options.quantity !== undefined) assert(Number.isSafeInteger(options.quantity) && options.quantity >= 1, "quantity must be a positive integer");
+  if (options.quantity !== undefined) assert(Number.isSafeInteger(options.quantity) && options.quantity >= 1 && options.quantity <= MAX_STICKER_COPIES, "quantity must be a positive supported array length (at most 4294967295)");
   if (options.keepUpright !== undefined) assert(typeof options.keepUpright === "boolean", "keepUpright must be boolean");
 }
 function validate(manifest: StickerManifest) {
@@ -68,8 +83,11 @@ function validate(manifest: StickerManifest) {
   assert(typeof manifest.name === "string" && manifest.name.trim() && typeof manifest.keepUpright === "boolean", "Manifest needs name and keepUpright");
   dimensions(1, 1, manifest.maxSize);
   const files = new Set<string>();
+  let copies = 0;
   for (const item of manifest.images) {
-    assert(typeof item.name === "string" && item.name.trim() && Number.isSafeInteger(item.quantity) && item.quantity >= 0, "Every sticker needs a name and nonnegative integer quantity");
+    assert(typeof item.name === "string" && item.name.trim() && Number.isSafeInteger(item.quantity) && item.quantity >= 0 && item.quantity <= MAX_STICKER_COPIES, "Every sticker needs a name and supported nonnegative array quantity (at most 4294967295)");
+    copies += item.quantity;
+    assert(copies <= MAX_STICKER_COPIES, "Total sticker quantity exceeds the supported array length (4294967295)");
     assert(!files.has(item.file), "Sticker crop filenames must be unique"); files.add(item.file);
     assert([item.pixelWidth, item.pixelHeight].every(n => Number.isSafeInteger(n) && n > 0), "Invalid crop pixel dimensions");
     if (!item.quantity) continue;
@@ -93,7 +111,7 @@ function inputs(manifest: StickerManifest) {
     images: manifest.images.map(({ uploading: _, ...image }) => image) });
 }
 function approval(prepared: NonNullable<StickerManifest["prepared"]>) {
-  return digest({ inputs: prepared.inputs, sheets: prepared.sheets.map(({ file, sha256, preview, report }) => ({ file, sha256, preview, report })) });
+  return digest({ inputs: prepared.inputs, sheets: prepared.sheets.map(({ file, sha256, preview, report, artworkHash }) => ({ file, sha256, preview, report, artworkHash })) });
 }
 function summary(file: string, manifest: StickerManifest) {
   return { manifest: file, name: manifest.name, warnings: manifest.warnings,
@@ -104,7 +122,8 @@ function summary(file: string, manifest: StickerManifest) {
       canvasId: s.saved?.canvasId, url: s.url })) ?? [] };
 }
 
-export async function extractStickers(fs: HandlerFs, file: string, destination: string, options: StickerOptions = {}) {
+export async function extractStickers(fs: HandlerFs, file: string, destination: string, options: StickerOptions = {}, signal?: AbortSignal) {
+  signal?.throwIfAborted();
   optionsValid(options);
   assert(fs.readBytes && fs.mkdir && fs.rm, "The filesystem adapter must support binary files and directories");
   await noSymlinks(fs, file); await noSymlinks(fs, dirname(destination));
@@ -115,16 +134,19 @@ export async function extractStickers(fs: HandlerFs, file: string, destination: 
     // Custom filesystem adapters may lend their backing bytes. Only transfer
     // our own copy, never detach the source or the adapter's stored file.
     const result = await extractStickerArtworkInWorker(new Uint8Array(bytes));
+    signal?.throwIfAborted();
     const manifest: StickerManifest = { version: 1, name: options.name ?? basename(file, extname(file)), maxSize: options.maxSize ?? 1.2,
       keepUpright: options.keepUpright ?? false, source: { file: "source.png", sha256, width: result.width, height: result.height, background: result.background },
       warnings: result.warnings, images: [], reviews: [] };
     for (const [i, { png, ...image }] of result.images.entries()) {
+      signal?.throwIfAborted();
       const name = `sticker-${String(i + 1).padStart(3, "0")}.png`;
       await fs.writeFile(join(destination, name), png, { flag: "wx" });
       manifest.images.push({ ...image, file: name, sha256: hash(png), name: `Sticker ${i + 1}`, quantity: options.quantity ?? 1,
         ...dimensions(image.pixelWidth, image.pixelHeight, manifest.maxSize) });
     }
     for (const [i, png] of result.contactSheets.entries()) {
+      signal?.throwIfAborted();
       const name = `review-${i + 1}.png`;
       await fs.writeFile(join(destination, name), png, { flag: "wx" });
       manifest.reviews.push({ file: name, sha256: hash(png) });
@@ -132,24 +154,33 @@ export async function extractStickers(fs: HandlerFs, file: string, destination: 
     const manifestFile = join(destination, "manifest.json");
     await fs.writeFile(manifestFile, JSON.stringify(manifest, null, 2), { flag: "wx" });
     return summary(manifestFile, manifest);
-  } catch (error) { await fs.rm(destination, { recursive: true }); throw error; }
+  } catch (error) { await finalize(fs, clean => clean.rm!(destination, { recursive: true })); throw error; }
 }
 
-async function locked<T>(fs: HandlerFs, file: string, operation: (manifest: StickerManifest, persist: () => Promise<void>) => Promise<T>) {
+type Persist = (change?: () => void, rollback?: () => void, settling?: boolean) => Promise<void>;
+async function locked<T>(fs: HandlerFs, file: string, operation: (manifest: StickerManifest, persist: Persist) => Promise<T>) {
   await noSymlinks(fs, file);
   const lock = `${file}.lock`;
-  await fs.writeFile(lock, "Sticker workflow in progress. Remove only after confirming no command is still running.\n", { flag: "wx" });
+  await fs.writeFile(lock, "", { flag: "wx" });
   try {
     const manifest = JSON.parse(await fs.readFile(file, "utf8")) as StickerManifest;
     let pending = Promise.resolve();
-    const persist = () => {
-      const content = JSON.stringify(manifest, null, 2);
-      pending = pending.then(() => atomic(fs, file, content), () => atomic(fs, file, content));
+    const persist: Persist = (change, rollback, settling = false) => {
+      const write = async () => {
+        change?.();
+        try {
+          const content = JSON.stringify(manifest, null, 2);
+          if (settling) await finalize(fs, clean => atomic(clean, file, content));
+          else await atomic(fs, file, content);
+        } catch (error) { rollback?.(); throw error; }
+      };
+      pending = pending.then(write, write);
       return pending;
     };
     return await operation(manifest, persist);
-  } finally { await fs.unlink(lock); }
+  } finally { await finalize(fs, clean => clean.unlink(lock)); }
 }
+
 async function owner(client: CricutCloudClient, manifest: StickerManifest) {
   const { userUuid } = await client.getAuth();
   assert(userUuid, "The owning user UUID is required");
@@ -171,17 +202,22 @@ async function checkPrepared(fs: HandlerFs, file: string, manifest: StickerManif
   const prepared = manifest.prepared;
   assert(prepared?.sheets.length && inputs(manifest) === prepared.inputs && approval(prepared) === prepared.approval,
     "The prepared workflow changed. Prepare again and review the new previews before saving");
+  const canvases = [], previews = [];
   for (const sheet of prepared.sheets) {
     assert(sheet.report.ok, "Every sheet needs a passing proof");
-    await readArtifact(fs, file, sheet); await readArtifact(fs, file, sheet.preview);
+    assert(typeof sheet.artworkHash === "string" && /^[0-9a-f]{64}$/.test(sheet.artworkHash), "Prepare again to bind approval to the exact cloud artwork");
+    canvases.push(decodeCanvas(await readArtifact(fs, file, sheet)));
+    previews.push(await readArtifact(fs, file, sheet.preview));
   }
+  return { canvases, previews };
 }
 
-export async function prepareStickers(client: CricutCloudClient, fs: HandlerFs, file: string, destination?: string, options: StickerOptions = {}) {
+export async function prepareStickers(client: CricutCloudClient, fs: HandlerFs, file: string, destination?: string, options: StickerOptions = {}, signal?: AbortSignal) {
+  signal?.throwIfAborted();
   optionsValid(options);
   if (extname(file).toLowerCase() === ".png") {
     assert(destination, "A new project directory is required for source PNGs");
-    file = (await extractStickers(fs, file, destination, options)).manifest;
+    file = (await extractStickers(fs, file, destination, options, signal)).manifest;
   } else assert(!destination, "Resume using the extracted manifest without a destination");
   return locked(fs, file, async (manifest, persist) => {
     if (options.name !== undefined) manifest.name = options.name;
@@ -194,42 +230,67 @@ export async function prepareStickers(client: CricutCloudClient, fs: HandlerFs, 
     validate(manifest);
     await checkInputs(fs, file, manifest);
     const scoped = await owner(client, manifest);
-    if (manifest.prepared?.inputs === inputs(manifest)) {
-      await checkPrepared(fs, file, manifest); return summary(file, manifest);
+    signal?.throwIfAborted();
+    if (manifest.prepared?.inputs === inputs(manifest) && manifest.prepared.sheets.every(s => s.artworkHash)) {
+      const { canvases } = await checkPrepared(fs, file, manifest);
+      const fingerprints = artworkFingerprints(await scoped.getStickerPixArtworkForSheets(canvases));
+      if (canvases.every((canvas, i) => canvasArtworkHash(canvas, fingerprints) === manifest.prepared!.sheets[i].artworkHash))
+        return summary(file, manifest);
     }
     assert(!manifest.prepared?.sheets.some(s => s.saved || s.saving), "This preparation has saved or unresolved projects. Extract into a new directory to make another version");
     const previous = manifest.prepared;
     await persist();
     const selected = manifest.images.filter(i => i.quantity > 0), pending = selected.values();
     const items: StickerPixItem[][] = new Array(selected.length);
-    let failed = false;
+    let failed = false, failure: unknown;
+    const fail = (error: unknown) => { if (!failed) { failed = true; failure = error; } };
     const tasks = Array.from({ length: Math.min(4, selected.length) }, async () => {
       while (!failed) {
+        if (signal?.aborted) { fail(signal.reason); return; }
         const next = pending.next(); if (next.done) return;
         const item = next.value;
         try {
           if (!item.imageId) {
             const png = await readArtifact(fs, file, item);
-            item.uploading = true; await persist();
             try {
-              const receipt = await scoped.uploadImage(new Blob([png as Uint8Array<ArrayBuffer>], { type: "image/png" }), item.name);
+              const receipt = await scoped.uploadImage(new Blob([png as Uint8Array<ArrayBuffer>], { type: "image/png" }), item.name, async () => {
+                if (failed) throw failure;
+                signal?.throwIfAborted();
+                try {
+                  await persist(() => { if (failed) throw failure; signal?.throwIfAborted(); item.uploading = true; }, () => { delete item.uploading; });
+                  if (failed || signal?.aborted) {
+                    await persist(() => { delete item.uploading; }, undefined, true);
+                    if (failed) throw failure;
+                    signal?.throwIfAborted();
+                  }
+                }
+                catch (error) {
+                  fail(error);
+                  await persist(undefined, undefined, true).catch(() => {});
+                  throw error;
+                }
+              });
               assert(Number.isSafeInteger(receipt.image_id) && receipt.image_id < 0 && typeof receipt.image_uuid === "string" && receipt.image_uuid.trim(), "Invalid upload receipt. Reconcile the image library before retrying");
-              item.imageId = receipt.image_id; item.imageUuid = receipt.image_uuid; delete item.uploading;
-              await persist();
+              await persist(() => { item.imageId = receipt.image_id; item.imageUuid = receipt.image_uuid; delete item.uploading; }, undefined, true);
             } catch (error) {
-              if (rejected(error)) { delete item.uploading; await persist(); }
+              fail(error);
+              if (rejected(error)) await persist(() => { delete item.uploading; }, undefined, true);
               throw error;
             }
           }
+          signal?.throwIfAborted();
           const image = await scoped.getImage(item.imageId!, item.imageUuid!);
           items[selected.indexOf(item)] = Array.from({ length: item.quantity }, () => ({ name: item.name, width: item.width, height: item.height, keepUpright: manifest.keepUpright, image }));
-        } catch (error) { failed = true; throw error; }
+        } catch (error) { fail(error); throw error; }
       }
     });
     const results = await Promise.allSettled(tasks);
+    if (failed) throw failure;
     for (const result of results) if (result.status === "rejected") throw result.reason;
+    signal?.throwIfAborted();
     const canvases = createStickerPixSheets(manifest.name, items.flat(), manifest.account!);
     const nested = await scoped.nestStickerPix(canvases, manifest.keepUpright);
+    signal?.throwIfAborted();
     const sheets: Sheet[] = [], created: string[] = [];
     try {
       const revision = randomUUID();
@@ -237,15 +298,15 @@ export async function prepareStickers(client: CricutCloudClient, fs: HandlerFs, 
         const name = `sheet-${i + 1}-${revision}`, bytes = encodeCanvas(canvas), png = nested.previews[i];
         for (const [suffix, data] of [["pb", bytes], ["png", png]] as const) {
           const output = artifactPath(file, `${name}.${suffix}`);
-          await fs.writeFile(output, data, { flag: "wx" }); created.push(output);
+          await writeExclusive(fs, output, data); created.push(output);
         }
-        sheets.push({ file: `${name}.pb`, sha256: hash(bytes), preview: { file: `${name}.png`, sha256: hash(png) }, report: nested.reports[i] });
+        sheets.push({ artworkHash: nested.artworkHashes?.[i], file: `${name}.pb`, sha256: hash(bytes), preview: { file: `${name}.png`, sha256: hash(png) }, report: nested.reports[i] });
       }
       manifest.prepared = { inputs: inputs(manifest), approval: "", sheets };
       manifest.prepared.approval = approval(manifest.prepared);
       await persist();
     } catch (error) {
-      for (const output of created) await fs.unlink(output).catch(() => {});
+      for (const output of created) await finalize(fs, clean => clean.unlink(output)).catch(() => {});
       throw error;
     }
     // Only the prior preparation's generated sheets are superseded, never crops.
@@ -257,50 +318,70 @@ export async function prepareStickers(client: CricutCloudClient, fs: HandlerFs, 
   });
 }
 
-export async function saveStickers(client: CricutCloudClient, fs: HandlerFs, file: string, approved: string) {
+export async function saveStickers(client: CricutCloudClient, fs: HandlerFs, file: string, approved: string, signal?: AbortSignal) {
+  signal?.throwIfAborted();
   return locked(fs, file, async (manifest, persist) => {
     validate(manifest);
     assert(approved && manifest.prepared?.approval === approved, "Pass the approval digest returned by prepare after reviewing its extraction and sheet previews");
-    await checkInputs(fs, file, manifest); await checkPrepared(fs, file, manifest);
+    await checkInputs(fs, file, manifest);
+    const { canvases, previews } = await checkPrepared(fs, file, manifest);
     const scoped = await owner(client, manifest);
-    for (const sheet of manifest.prepared!.sheets) {
-      assert(!sheet.saving || sheet.saved, "A project save has an unknown outcome. Reconcile My Stuff and enter its saved canvasId/legacyCanvasId before resuming. Do not blindly retry");
-      const canvas = decodeCanvas(await readArtifact(fs, file, sheet));
-      const preview = await readArtifact(fs, file, sheet.preview);
+    signal?.throwIfAborted();
+    const prepared = manifest.prepared!;
+    for (const sheet of prepared.sheets)
+      assert(!sheet.saving || sheet.saved, "A project save has an unknown outcome. Reconcile My Stuff and enter its saved canvasId before resuming. Do not blindly retry");
+    // Read all approved local artifacts and all current cloud artwork before any
+    // create, including later sheets. A stale or missing image blocks the batch.
+    const artwork = await scoped.getStickerPixArtworkForSheets(canvases), fingerprints = artworkFingerprints(artwork);
+    for (const [i, canvas] of canvases.entries()) assert.equal(canvasArtworkHash(canvas, fingerprints), prepared.sheets[i].artworkHash,
+      "Cloud artwork changed since preparation. Prepare again and review new previews before saving");
+    for (const [index, sheet] of prepared.sheets.entries()) {
+      signal?.throwIfAborted();
+      const canvas = canvases[index], preview = previews[index];
       if (!sheet.saved) {
-        // Validate before persisting the non-idempotent request marker.
-        await scoped.checkStickerPix(canvas);
-        sheet.saving = true; await persist();
+        const ids = new Set(canvas.CanvasRootGraphic!.GraphicContainer!.Children!.map(g => g.GraphicId));
         try {
-          const saved = await scoped.createCanvas(canvas);
+          const saved = await scoped.createCanvas(canvas, { artwork: artwork.filter(a => ids.has(a.graphicId)), beforeSend: async () => {
+            signal?.throwIfAborted();
+            try {
+              await persist(() => { signal?.throwIfAborted(); sheet.saving = true; }, () => { delete sheet.saving; });
+              if (signal?.aborted) {
+                await persist(() => { delete sheet.saving; }, undefined, true);
+                signal.throwIfAborted();
+              }
+            }
+            catch (error) { await persist(undefined, undefined, true).catch(() => {}); throw error; }
+          } });
           assert(typeof saved.canvasId === "string" && saved.canvasId.trim(), "Invalid canvas receipt. Reconcile My Stuff before retrying");
-          sheet.saved = saved; delete sheet.saving; await persist();
+          await persist(() => { sheet.saved = saved; delete sheet.saving; delete sheet.previewSet; delete sheet.url; }, undefined, true);
         } catch (error) {
-          if (rejected(error)) { delete sheet.saving; await persist(); }
+          if (rejected(error)) await persist(() => { delete sheet.saving; }, undefined, true);
           throw error;
         }
       }
-      await scoped.verifyCanvas(sheet.saved.canvasId, canvas);
+      signal?.throwIfAborted();
+      await scoped.verifyCanvas(sheet.saved!.canvasId, canvas);
+      signal?.throwIfAborted();
       if (!sheet.previewSet) {
-        await scoped.setPreview(sheet.saved.canvasId, new Blob([preview as Uint8Array<ArrayBuffer>], { type: "image/png" }));
-        sheet.previewSet = true; await persist();
+        await scoped.setPreview(sheet.saved!.canvasId, new Blob([preview as Uint8Array<ArrayBuffer>], { type: "image/png" }));
+        await persist(() => { sheet.previewSet = true; }, undefined, true);
       }
-      if (!sheet.saved.legacyCanvasId) {
-        let start: string | undefined;
-        const seen = new Set<string>();
-        do {
-          const page = await scoped.listCanvases(start);
-          sheet.saved.legacyCanvasId = page.canvases.find(c => c.canvasId === sheet.saved!.canvasId)?.canvasLegacyId;
-          if (sheet.saved.legacyCanvasId) break;
-          start = page.nextStart || undefined;
-          assert(!start || !seen.has(start), "Cricut returned a repeating canvas page");
-          if (start) seen.add(start);
-        } while (start);
-        assert(sheet.saved.legacyCanvasId, "Saved canvas is not listed yet. Resume save to resolve its project link");
-        await persist();
-      }
-      sheet.url = projectUrl(await scoped.getProjectId(sheet.saved.legacyCanvasId));
-      await persist();
+      signal?.throwIfAborted();
+      // Receipts can be reconciled by hand. Resolve the mapping from the verified
+      // canvas UUID instead of trusting an unrelated local legacy ID.
+      let start: string | undefined, legacyId: number | undefined;
+      const seen = new Set<string>();
+      do {
+        const page = await scoped.listCanvases(start);
+        legacyId = page.canvases.find(c => c.canvasId === sheet.saved!.canvasId)?.canvasLegacyId;
+        if (legacyId) break;
+        start = page.nextStart || undefined;
+        assert(!start || !seen.has(start), "Cricut returned a repeating canvas page");
+        if (start) seen.add(start);
+      } while (start);
+      assert(legacyId, "Saved canvas is not listed yet. Resume save to resolve its project link");
+      const url = projectUrl(await scoped.getProjectId(legacyId));
+      await persist(() => { sheet.saved!.legacyCanvasId = legacyId; sheet.url = url; }, undefined, true);
     }
     return { ...summary(file, manifest), verified: true as const };
   });

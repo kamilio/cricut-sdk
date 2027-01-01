@@ -91,7 +91,9 @@ test('one PNG becomes 16 crops and two verified, contour-nested sheets with expl
   assert(prepared.images.every(i => Math.max(i.width, i.height) + .16 <= 1.2 + 1e-7));
   const calls = f.api.calls.length;
   const again = await f.sdk.stickers.prepare({ file: prepared.manifest });
-  assert.equal(again.approval, prepared.approval); assert.equal(f.api.calls.length, calls);
+  assert.equal(again.approval, prepared.approval);
+  assert(f.api.calls.length > calls, "reuse checks current cloud artwork");
+  assert.equal(f.api.uploadCount, 16); assert.equal(f.api.createCount, 0);
   await assert.rejects(f.sdk.stickers.save({ file: prepared.manifest, approve: 'wrong' }), /approval digest/);
   assert.equal(f.api.createCount, 0);
   const saved = await f.sdk.stickers.save({ file: prepared.manifest, approve: prepared.approval });

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import { inflateSync } from "node:zlib";
 import { readPng } from "./png.js";
 import { inspectPng } from "./renderer.js";
 
@@ -50,6 +51,45 @@ function distance(a: Bounds, b: Bounds) {
   const dy = Math.max(0, a.y - b.y - b.height, b.y - a.y - a.height);
   return Math.hypot(dx, dy);
 }
+type AnchorNode = { bounds: Bounds; limit: number; index: number; left?: AnchorNode; right?: AnchorNode };
+
+// Raw integer bounds avoid rounding an expanded search rectangle at a threshold.
+// Each node encloses its anchors, so its distance is a lower bound for every leaf.
+function anchorIndex(anchors: Bounds[]) {
+  function build(indices: number[]): AnchorNode {
+    if (indices.length === 1) {
+      const index = indices[0], bounds = anchors[index];
+      return { bounds, limit: Math.max(bounds.width, bounds.height) * .15, index };
+    }
+    let x = Infinity, y = Infinity, right = -Infinity, bottom = -Infinity;
+    for (const index of indices) {
+      const r = anchors[index];
+      x = Math.min(x, r.x); y = Math.min(y, r.y);
+      right = Math.max(right, r.x + r.width); bottom = Math.max(bottom, r.y + r.height);
+    }
+    const bounds = { x, y, width: right - x, height: bottom - y };
+    const horizontal = bounds.width >= bounds.height;
+    indices.sort((a, b) => horizontal ?
+      anchors[a].x + anchors[a].width / 2 - anchors[b].x - anchors[b].width / 2 :
+      anchors[a].y + anchors[a].height / 2 - anchors[b].y - anchors[b].height / 2);
+    const middle = Math.floor(indices.length / 2);
+    const left = build(indices.slice(0, middle)), other = build(indices.slice(middle));
+    return { bounds, limit: Math.max(left.limit, other.limit), index: -1, left, right: other };
+  }
+  const root = build(anchors.map((_, index) => index));
+  return (region: Bounds) => {
+    const nearby: { index: number; distance: number; limit: number }[] = [];
+    function visit(node: AnchorNode) {
+      const d = distance(region, node.bounds);
+      if (d > node.limit) return;
+      if (node.index >= 0) nearby.push({ index: node.index, distance: d, limit: node.limit });
+      else { visit(node.left!); visit(node.right!); }
+    }
+    visit(root);
+    return nearby.sort((a, b) => a.distance - b.distance || a.index - b.index);
+  };
+}
+
 function union(a: Bounds, b: Bounds): Bounds {
   const x = Math.min(a.x, b.x), y = Math.min(a.y, b.y);
   return { x, y, width: Math.max(a.x + a.width, b.x + b.width) - x,
@@ -94,8 +134,46 @@ function thumbnail(page: ReturnType<typeof gallery>, image: { width: number; hei
 /** Separate PNG artwork conservatively. Never discard small components or
  * invent a split through connected artwork. Ambiguities remain review warnings. */
 export function extractStickerArtwork(bytes: Uint8Array): StickerExtraction {
+  const source = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  // Unchanged pixel values still need the source color interpretation. PNGjs's
+  // encoder otherwise drops these chunks. Grayscale ICC profiles cannot describe
+  // the RGB channels of our crops without a color conversion.
+  const colorChunks: Buffer[] = [];
+  for (let offset = 8; offset < source.length;) {
+    assert(offset + 12 <= source.length, "Invalid PNG chunk header");
+    const end = offset + source.readUInt32BE(offset) + 12, type = source.toString("ascii", offset + 4, offset + 8);
+    assert(end <= source.length, "Invalid PNG chunk data");
+    if (["gAMA", "cHRM", "sRGB", "iCCP", "cICP", "mDCV", "cLLI"].includes(type)) {
+      assert(type !== "iCCP" || (source[25] !== 0 && source[25] !== 4),
+        "Automatic extraction cannot preserve a grayscale ICC profile in RGBA crops. Convert a copy to an RGB color profile explicitly first");
+      if (type === "iCCP") {
+        const payload = source.subarray(offset + 8, end - 4), nameEnd = payload.indexOf(0);
+        assert(nameEnd > 0 && nameEnd <= 79 && payload[nameEnd + 1] === 0, "Invalid PNG ICC profile envelope");
+        const compressed = payload.subarray(nameEnd + 2);
+        // Preflight before inspectPng: its decoder ignores corrupt ICC payloads
+        // and otherwise inflates them without an output bound. Read only the
+        // header with PNGjs's bounded inflater, then enforce the declared size.
+        const inflatePrefix = require("pngjs/lib/sync-inflate") as (input: Buffer, options: { maxLength: number; chunkSize: number }) => Buffer;
+        const header = inflatePrefix(compressed, { maxLength: 132, chunkSize: compressed.length + 132 });
+        assert(header.length === 132 && header.toString("ascii", 36, 40) === "acsp", "Invalid PNG ICC profile header");
+        const size = header.readUInt32BE(0);
+        assert(size >= 132, "Invalid PNG ICC profile size");
+        const profile = inflateSync(compressed, { maxOutputLength: size });
+        assert(profile.length === size, "Invalid PNG ICC profile size");
+        assert(profile.toString("ascii", 16, 20) === "RGB ", "Automatic extraction requires an RGB ICC profile for RGBA output");
+        const count = profile.readUInt32BE(128), tableEnd = 132 + count * 12;
+        assert(tableEnd <= size, "Invalid PNG ICC profile tag table");
+        for (let tag = 132; tag < tableEnd; tag += 12) {
+          const start = profile.readUInt32BE(tag + 4), length = profile.readUInt32BE(tag + 8);
+          assert(start >= tableEnd && start % 4 === 0 && length >= 8 && start + length <= size, "Invalid PNG ICC profile tag bounds");
+        }
+      }
+      colorChunks.push(source.subarray(offset, end));
+    }
+    offset = end;
+  }
   inspectPng(bytes);
-  const { width, height, depth, data } = readPng(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength));
+  const { width, height, depth, data } = readPng(source);
   assert(depth <= 8, "Automatic extraction requires an 8-bit PNG. Convert a copy explicitly first; 16-bit colors and faint alpha must not be silently reduced");
   const mask = new Uint8Array(width * height);
   let transparent = false;
@@ -113,9 +191,7 @@ export function extractStickerArtwork(bytes: Uint8Array): StickerExtraction {
     const color = (i: number) => data[i * 4] * 65536 + data[i * 4 + 1] * 256 + data[i * 4 + 2];
     for (const i of edge) counts.set(color(i), (counts.get(color(i)) || 0) + 1);
     const rgb = [...counts].sort((a, b) => b[1] - a[1])[0][0];
-    const red = rgb >>> 16, green = (rgb >>> 8) & 255, blue = rgb & 255;
-    const matches = (i: number) => Math.abs(data[i * 4] - red) <= 2 &&
-      Math.abs(data[i * 4 + 1] - green) <= 2 && Math.abs(data[i * 4 + 2] - blue) <= 2;
+    const matches = (i: number) => color(i) === rgb;
     assert([...edge].filter(matches).length >= edge.size * .95,
       "Automatic extraction needs transparency or a uniform background around the image edges");
     for (let i = 0; i < mask.length; i++) mask[i] = Number(matches(i));
@@ -132,10 +208,10 @@ export function extractStickerArtwork(bytes: Uint8Array): StickerExtraction {
   if (!anchors.length) anchors.push({ ...regions[0], id: 1 });
   const groups = anchors.map(r => ({ bounds: { ...r } as Bounds, pixels: r.pixels, parts: [r.id], warnings: [] as string[] }));
   const assigned = new Set(anchors.map(r => r.id));
+  let findNearby: ReturnType<typeof anchorIndex> | undefined;
   for (const [index, region] of regions.entries()) {
     if (assigned.has(index + 1)) continue;
-    const nearby = anchors.map((r, i) => ({ index: i, distance: distance(region, r), limit: Math.max(r.width, r.height) * .15 }))
-      .filter(r => r.distance <= r.limit).sort((a, b) => a.distance - b.distance);
+    const nearby = (findNearby ??= anchorIndex(anchors))(region);
     if (nearby.length && (nearby.length === 1 || nearby[1].distance > nearby[0].distance * 2 + 2)) {
       const group = groups[nearby[0].index];
       group.bounds = union(group.bounds, region); group.pixels += region.pixels; group.parts.push(index + 1);
@@ -188,12 +264,16 @@ export function extractStickerArtwork(bytes: Uint8Array): StickerExtraction {
         crop.data[target + 2] = data[offset + 2]; crop.data[target + 3] = data[offset + 3];
       }
     }
+    const png = PNG.sync.write(crop as import("pngjs").PNG, { deflateLevel: 3 });
     images.push({ bounds: { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height },
       pixelWidth: crop.width, pixelHeight: crop.height, pixels: group.pixels, parts: group.parts.length,
-      warnings: group.warnings, png: PNG.sync.write(crop as import("pngjs").PNG, { deflateLevel: 3 }) });
+      warnings: group.warnings, png: colorChunks.length ? Buffer.concat([png.subarray(0, 33), ...colorChunks, png.subarray(33)]) : png });
     if (index && index % 16 === 0) page = gallery(Math.min(16, groups.length - index));
     thumbnail(page, crop, index);
-    if (index % 16 === 15 || index === groups.length - 1) contactSheets.push(PNG.sync.write(page as import("pngjs").PNG, { deflateLevel: 3 }));
+    if (index % 16 === 15 || index === groups.length - 1) {
+      const review = PNG.sync.write(page as import("pngjs").PNG, { deflateLevel: 3, filterType: 4 });
+      contactSheets.push(colorChunks.length ? Buffer.concat([review.subarray(0, 33), ...colorChunks, review.subarray(33)]) : review);
+    }
   }
   return { width, height, background, warnings, images, contactSheets };
 }

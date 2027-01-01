@@ -133,7 +133,9 @@ Touching designs are flagged where detected, not split speculatively. The number
 review is required because these geometric heuristics cannot infer artistic intent.
 Complex opaque backgrounds need separate image preparation first. Extraction
 produces RGBA8 crops. It rejects 16-bit sources rather than silently reducing color
-and faint alpha precision. Convert a copy explicitly when that tradeoff is intended.
+and faint alpha precision. Color interpretation metadata is retained. Grayscale ICC
+profiles require explicit conversion to an RGB profile before extraction. Convert a
+copy explicitly when those tradeoffs are intended.
 
 The manifest keeps source and crop hashes, dimensions, warnings, upload receipts,
 proofs and saved-project receipts. Preparation runs at most four uploads at once,
@@ -141,21 +143,41 @@ records completed uploads immediately, and drains active requests after an error
 Nesting downloads each exact bitmap reference once across the sheets and uses the
 actual uploaded print artwork and decoded cut paths. Extraction and nesting use
 fresh workers. Pixel analysis uses typed arrays and direct loops, with no added
-algorithm dependencies. Existing PNG codecs and the Rust/WASM renderer are reused.
+algorithm dependencies. Detached details use an exact spatial index to avoid scanning
+every design. Existing PNG codecs and the Rust/WASM renderer are reused.
+
+Preparation fingerprints the exact PNG bytes and decoded source and cached contours
+used for each proof. The approval digest includes these fingerprints. Before creating
+any project, save reloads artwork for every sheet and compares it with the approved
+preparation. Changed or missing artwork blocks the batch before any new project is
+created. These checks cannot prevent cloud artwork changing after the reads.
 
 Repeat `prepare MANIFEST` or `save MANIFEST --approve DIGEST` to resume. Edited
 quantities, sizes or names require preparation and another preview approval.
 Changed crop/source/proof bytes fail validation. Re-extract into a new directory
 when changing the artwork or revising an already saved preparation. A workflow
 is bound to its original Cricut account, checked again on each authenticated request.
+An unchanged prepare checks current cloud artwork and reuses matching proofs. If
+cloud artwork changed, an unsaved preparation gets new previews and a new approval.
+Saved or unresolved preparations must be retained for reconciliation. Older
+preparations without artwork fingerprints need fresh preparation and approval. If
+those already contain saved or unresolved receipts, retain them and use a new
+extraction directory for further work.
 
-A lost upload/create response is recorded as an **unknown outcome**, because
+Requests are marked in progress after local validation and authentication, directly
+before dispatch. Durably recorded receipts are reused on retry. A lost upload/create
+response or a failure to persist its receipt can leave an **unknown outcome**, because
 Cricut provides no idempotency key. Reconcile the image library or My Stuff before
 retrying. Enter the confirmed `imageId`/`imageUuid` on that image or
-`saved: { "canvasId": "...", "legacyCanvasId": 123 }` on that prepared sheet.
+`saved: { "canvasId": "..." }` on that prepared sheet. Save verifies the canvas and
+resolves its legacy ID and opening link independently from the account listing.
 Do not clear an in-flight marker merely to retry a request that might have succeeded.
 If a process crashes, remove `manifest.json.lock` only after confirming that its
-command is no longer running. The CLI checks files before saving but cannot provide
+command is no longer running. Cleanup and receipt persistence use the filesystem
+adapter's optional `finalize` callback when available. The bundled Node and Safe Bash
+adapters provide it, retaining filesystem permissions and budgets. Custom adapters
+without this capability use ordinary methods, which may reject after cancellation.
+The CLI checks files before saving but cannot provide
 transactions against unrelated programs editing them simultaneously.
 
 The typed SDK exposes the same `sdk.stickers.extract`, `prepare` and `save`

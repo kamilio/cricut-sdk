@@ -7,18 +7,18 @@ import { apiMap } from "./api-map.js";
 import { decodeCanvas, encodeCanvas, nativeType, nativeCompatibility, NATIVE_SCHEMA_VERSION } from "./native.js";
 import type { Canvas } from "./types.js";
 import { STICKERPIX, createStickerPixSheets, layoutStickerPix, replaceStickerPixImage, validateStickerPix } from "./stickerpix.js";
-import { extractStickers, prepareStickers, saveStickers } from "./sticker-workflow.js";
+import { extractStickers, prepareStickers, saveStickers, MAX_STICKER_COPIES } from "./sticker-workflow.js";
 
 const id = S.String({ minLength: 1 });
 const file = S.String({ description: "Local file path", minLength: 1 });
 const stickerOptions = {
   name: S.Optional(S.String({ minLength: 1 })),
   maxSize: S.Optional(S.Number({ exclusiveMinimum: 0.16, description: "Maximum outer cut side in inches, including the 0.16-inch border; default 1.2" })),
-  quantity: S.Optional(S.Number({ jsonType: "integer", minimum: 1, description: "Copies per extracted design; default 1. Set individual manifest quantities to 0 to exclude designs" })),
+  quantity: S.Optional(S.Number({ jsonType: "integer", minimum: 1, maximum: MAX_STICKER_COPIES, description: "Copies per extracted design; default 1. Set individual manifest quantities to 0 to exclude designs" })),
   keepUpright: S.Optional(S.Boolean({ description: "Disable quarter-turn rotation; default false" })),
 };
 async function canvasFile(path: string, fs: HandlerFs): Promise<Canvas> {
-  if (extname(path) === ".json") return JSON.parse(await fs.readFile(path, "utf8"));
+  if (extname(path).toLowerCase() === ".json") return JSON.parse(await fs.readFile(path, "utf8"));
   assert(fs.readBytes, "The filesystem adapter must support binary reads");
   return decodeCanvas(await fs.readBytes(path));
 }
@@ -27,12 +27,12 @@ export function createRoot(client = new CricutCloudClient()) {
   return defineGroup({ name: "cricut", description: "Cricut Design Space cloud projects and Print Then Cut artwork", children: [
     defineGroup({ name: "stickers", description: "Build and check StickerPix Print + Cut sheets without the desktop app", children: [
       defineCommand({ name: "extract", description: "Separate PNG artwork into preserved crops, a reusable manifest and numbered review sheets. No cloud writes", positional: ["file", "destination"],
-        params: S.Object({ file, destination: file, ...stickerOptions }), handler: ({ params, fs }) => extractStickers(fs, params.file, params.destination, params) }),
+        params: S.Object({ file, destination: file, ...stickerOptions }), handler: ({ params, fs, signal }) => extractStickers(fs, params.file, params.destination, params, signal) }),
       defineCommand({ name: "prepare", description: "Extract a PNG or resume a manifest, upload missing crops and contour-nest verified sheets and previews. Does not save cloud projects", positional: ["file", "destination"],
-        params: S.Object({ file, destination: S.Optional(file), ...stickerOptions }), handler: ({ params, fs }) => prepareStickers(client, fs, params.file, params.destination, params) }),
+        params: S.Object({ file, destination: S.Optional(file), ...stickerOptions }), handler: ({ params, fs, signal }) => prepareStickers(client, fs, params.file, params.destination, params, signal) }),
       defineCommand({ name: "save", description: "Explicitly approve prepared previews, save and verify each cloud project, and return links. Resumes recorded receipts", positional: ["file"],
         params: S.Object({ file, approve: S.String({ minLength: 1, description: "Approval digest from prepare, supplied after reviewing extraction and sheet previews" }) }),
-        handler: ({ params, fs }) => saveStickers(client, fs, params.file, params.approve) }),
+        handler: ({ params, fs, signal }) => saveStickers(client, fs, params.file, params.approve, signal) }),
       defineCommand({ name: "requirements", description: "Show verified StickerPix sheet limits and conservative placement clearances", params: S.Object({}), handler: async () => STICKERPIX }),
       defineCommand({ name: "layout", description: "Pack outer cut sizes in inches, trying quarter-turns and multiple arrangements without shrinking", positional: ["file"], params: S.Object({ file: S.String({ minLength: 1, description: 'JSON file containing an array: [{"name":"Sticker","width":1,"height":1.2}]. Sizes include the cut border, in inches.' }) }), handler: async ({ params, fs }) => layoutStickerPix(JSON.parse(await fs.readFile(params.file, "utf8"))) }),
       defineCommand({ name: "check", description: "Check native SDK StickerPix sheet geometry, borders, spacing and print resolution", positional: ["file"], params: S.Object({ file }), handler: async ({ params, fs }) => {
@@ -58,7 +58,7 @@ export function createRoot(client = new CricutCloudClient()) {
             await fs.writeFile(preview, result.previews[index], { flag: "wx" });
             sheets.push({ file: path, preview, report: result.reports[index] });
           }
-          const { canvases: _, previews: __, reports: ___, ...summary } = result;
+          const { canvases: _, previews: __, reports: ___, artworkHashes: ____, ...summary } = result;
           return { ...summary, sheets };
         } catch (error) { await fs.rm(params.destination, { recursive: true }); throw error; }
       } }),

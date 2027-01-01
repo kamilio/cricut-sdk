@@ -40,11 +40,13 @@ function run<T>(job: StickerJob, inputs: Uint8Array[]): Promise<T> {
       else resolve(message.result);
     });
     try {
-      const buffers = new Set<ArrayBuffer>();
+      const buffers = new Set<ArrayBuffer>(), borrowed = new Set<ArrayBuffer>();
       for (const png of inputs) {
         if (png.constructor === Uint8Array && png.buffer instanceof ArrayBuffer && png.byteOffset === 0 &&
           png.byteLength === png.buffer.byteLength && !isMarkedAsUntransferable(png.buffer)) buffers.add(png.buffer);
+        else if (png.buffer instanceof ArrayBuffer) borrowed.add(png.buffer);
       }
+      for (const buffer of borrowed) buffers.delete(buffer);
       worker.postMessage(job, [...buffers]);
     } catch (error) { fail(error); }
   });

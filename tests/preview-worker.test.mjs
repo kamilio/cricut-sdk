@@ -51,7 +51,7 @@ test('worker preserves output bytes and Buffer API, stays asynchronous and exits
 test('transfers each full owned Uint8Array buffer once even when artwork shares it', async () => {
   const f = fixture(2), expected = renderStickerPix(f.canvas, f.artwork);
   const owned = new Uint8Array(f.artwork[0].png);
-  for (const entry of f.artwork) entry.png = owned;
+  for (const entry of f.artwork) entry.png = new Uint8Array(owned.buffer);
   const pending = renderStickerPixInWorker(f.canvas, f.artwork);
   assert.equal(owned.byteLength, 0);
   assert.deepEqual(await pending, expected);
@@ -66,6 +66,28 @@ test('partial and explicitly untransferable Uint8Arrays retain caller ownership'
     f.artwork[0].png = png;
     await renderStickerPixInWorker(f.canvas, f.artwork);
     assert.deepEqual(Buffer.from(png), source);
+  }
+});
+
+for (const [name, alias] of [
+  ['Buffer', bytes => Buffer.from(bytes.buffer)],
+  ['partial', bytes => bytes.subarray(0, -1)],
+  ['subclass', bytes => new (class extends Uint8Array {})(bytes.buffer)]
+]) test(`borrowed ${name} aliases prevent transferring their shared backing buffer`, async () => {
+  for (const reversed of [false, true]) {
+    const f = fixture(2), source = f.artwork[0].png, owned = new Uint8Array(source);
+    const borrowed = alias(owned), length = borrowed.byteLength;
+    const inputs = reversed ? [borrowed, owned] : [owned, borrowed];
+    f.artwork.forEach((entry, i) => { entry.png = inputs[i]; });
+    const pending = renderStickerPixInWorker(f.canvas, f.artwork);
+    // The partial alias intentionally truncates its PNG. Ownership must also
+    // survive failed rendering, regardless of which alias appears first.
+    if (name === 'partial') await assert.rejects(pending);
+    else assert.equal((await pending).report.ok, true);
+    assert.equal(owned.byteLength, source.length);
+    assert.equal(borrowed.byteLength, length);
+    assert.deepEqual(Buffer.from(owned), source);
+    assert.deepEqual(Buffer.from(borrowed), source.subarray(0, length));
   }
 });
 

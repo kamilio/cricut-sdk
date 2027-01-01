@@ -46,8 +46,8 @@
   },
   "dependencies": {
     "@napi-rs/image": "1.17.1",
-    "@poe-platform/safe-bash": "1.0.1173",
-    "@poe-platform/safe-fs": "1.0.1173",
+    "@poe-platform/safe-bash": "1.0.1232",
+    "@poe-platform/safe-fs": "1.0.1232",
     "classic-level": "^3.0.0",
     "dotenv": "^17.2.1",
     "jpeg-js": "^0.4.4",

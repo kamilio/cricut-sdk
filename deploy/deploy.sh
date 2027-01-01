@@ -31,7 +31,9 @@ tar -xJf node.tar.xz --strip-components=1 -C node
 rm node.tar.xz
 export PATH="$release/node/bin:$PATH"
 npm ci --no-audit --no-fund
-npm test
+npm run build
+npm run test:types
+node --experimental-wasm-compilation-hints --test tests/*.test.mjs
 printf '%s\n' "$revision" > REVISION
 chmod 755 "$release"
 

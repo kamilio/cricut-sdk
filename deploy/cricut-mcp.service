@@ -15,7 +15,7 @@ Environment=DATA_DIR=/var/lib/cricut-mcp
 Environment=HOST=127.0.0.1
 Environment=PORT=8080
 EnvironmentFile=/etc/cricut-mcp.env
-ExecStart=/opt/cricut-mcp/node/bin/node /opt/cricut-mcp/dist/serve.js
+ExecStart=/opt/cricut-mcp/node/bin/node --experimental-wasm-compilation-hints /opt/cricut-mcp/dist/serve.js
 Restart=on-failure
 RestartSec=5
 KillSignal=SIGTERM

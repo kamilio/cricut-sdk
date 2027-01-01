@@ -29,6 +29,10 @@ builds need no Rust toolchain. After changing `native/renderer`, install Rust
 1.96.1 with the `wasm32-unknown-unknown` target and run `npm run build:renderer`.
 The build uses the pinned Binaryen optimizer. Each render owns fresh linear
 memory. Workers share compiled instructions only, never artwork or results.
+The deployed Node 26 service enables WASM compilation hints. Hints embedded in
+the renderer start background optimization during service initialization, avoiding
+that work during the first preview. Other WASM modules keep their default
+compilation behavior. Engines without this feature ignore the hints.
 The Rust sources include the tiny-skia BSD notices and the MPL-2.0 notice for
 the compatible curve-bounds calculation. They are included in the package.
 

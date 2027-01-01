@@ -53,6 +53,20 @@ function input(bytes) {
   return [canvas, artwork];
 }
 
+test('indexed borders preserve black, white and guide-colored fills through rotation', () => {
+  for (const color of ['#000000', '#FFFFFF', '#DA007A']) for (const rotate of [false, true]) {
+    const [canvas, artwork] = input(fixture().bytes);
+    const sticker = canvas.CanvasRootGraphic.GraphicContainer.Children[0];
+    sticker.GraphicContainer.StickerizedGraphic.Border.Color = color;
+    sticker.Transform.F += .123;
+    if (rotate) sticker.Transform = { A: 0, B: 1, C: -1, D: 0, E: sticker.Transform.E + .3 * 72, F: sticker.Transform.F };
+    const expected = reference(canvas, artwork), actual = renderStickerPix(canvas, artwork);
+    assert.deepEqual(PNG.sync.read(actual.png).data, PNG.sync.read(expected.png).data, `${color}/${rotate}`);
+    assert.deepEqual(actual.report, expected.report);
+    assert.deepEqual(actual.footprints, expected.footprints);
+  }
+});
+
 test('Rust decoding preserves palette, packed samples, 16-bit, Adam7 and gamma rendering', () => {
   const cases = [];
   for (const type of [0, 2, 3, 4, 6]) {
@@ -290,6 +304,33 @@ test('artwork overlap does not allocate a second full source mask', () => {
     assert.equal(check.borderComponents, 1);
     assert(wasm.memory.buffer.byteLength - before < 1.5 * 1024 * 1024,
       'overlap should retain the cut mask without allocating another 1000 by 1000 bitmap');
+  } finally {
+    if (state) wasm.destroy(state);
+    if (png) wasm.free(png, bytes.length);
+    if (json) wasm.free(json, config.length);
+  }
+});
+
+test('border composition keeps palette indices instead of a full RGBA copy', () => {
+  const image = new PNG({ width: 4, height: 4 }); image.data.fill(255);
+  const bytes = PNG.sync.write(image);
+  const config = Buffer.from(JSON.stringify({ nativeWidth: 4, nativeHeight: 4, scaleX: 60, scaleY: 60,
+    transform: [1, 0, 0, 1, 2, 2], border: 1, color: [89, 201, 6], fillRule: 1,
+    cutPath: 'M0 0L4 0L4 4L0 4Z', x: 0, y: 0, rotation: false }));
+  const wasm = new WebAssembly.Instance(compiled).exports;
+  const png = wasm.alloc(bytes.length), json = wasm.alloc(config.length), state = wasm.create(30, 30);
+  try {
+    assert(png && json && state);
+    new Uint8Array(wasm.memory.buffer, png, bytes.length).set(bytes);
+    new Uint8Array(wasm.memory.buffer, json, config.length).set(config);
+    const before = wasm.memory.buffer.byteLength;
+    assert.equal(wasm.add(state, json, config.length, png, bytes.length), 1);
+    const width = wasm.footprint_width(state, 0), height = wasm.footprint_height(state, 0);
+    assert(width > 1000 && height > 1000);
+    assert(new Uint8Array(wasm.memory.buffer, wasm.footprint_ptr(state, 0), wasm.footprint_len(state, 0)).every(v => v === 0 || v === 1),
+      'guide indices must not mutate binary collision footprints');
+    assert(wasm.memory.buffer.byteLength - before < 4 * 1024 * 1024,
+      'a million-pixel border must not allocate a four-megabyte RGBA intermediate');
   } finally {
     if (state) wasm.destroy(state);
     if (png) wasm.free(png, bytes.length);

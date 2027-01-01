@@ -328,9 +328,6 @@ fn bitmap(target: &mut Pixmap, image: &Pixmap, rect: Rect, ts: Transform) {
 // Borders contain only transparent pixels and two opaque colors. Uniform
 // bicubic support can be painted directly; edge tiles retain the same sampler.
 fn border_bitmap(target: &mut Pixmap, image: &Pixmap, rect: Rect, ts: Transform) {
-    if composite::draw::<true>(target, image, rect, ts).is_some() {
-        return;
-    }
     let Some(device) = rect.transform(ts) else {
         return;
     };
@@ -618,8 +615,9 @@ impl Renderer {
             }
         }
         drop((cut, tokens, source, shape));
-        let mut border_image = pixmap(pw, ph)?;
-        let border = border.data();
+        // Turn the binary mask into three palette indices in place. Guide
+        // pixels remain nonzero, so later neighbor tests see the same shape.
+        let border = border.data_mut();
         for y in 0..ph {
             for x in 0..pw {
                 let i = y * pw + x;
@@ -632,13 +630,8 @@ impl Renderer {
                         || border[i + 3] == 0
                         || border[i - pw * 3] == 0
                         || border[i + pw * 3] == 0);
-                let p = &mut border_image.data_mut()[i * 4..i * 4 + 4];
-                if border[i] != 0 {
-                    p.copy_from_slice(&if edge {
-                        [218, 0, 122, 255]
-                    } else {
-                        [s.color[0], s.color[1], s.color[2], 255]
-                    });
+                if edge {
+                    border[i] = 2;
                 }
             }
         }
@@ -646,21 +639,52 @@ impl Renderer {
         let placement = self
             .sheet_transform
             .pre_concat(Transform::from_row(t[0], t[1], t[2], t[3], t[4], t[5]));
-        border_bitmap(
+        let palette = [
+            [0, 0, 0, 0],
+            [s.color[0], s.color[1], s.color[2], 255],
+            [218, 0, 122, 255],
+        ];
+        let border_rect = Rect::from_xywh(
+            -b as f32,
+            -b as f32,
+            (w + 2. * b) as f32,
+            (h + 2. * b) as f32,
+        )
+        .ok_or("Invalid border bounds")?;
+        if composite::draw::<true>(
             &mut self.sheet,
-            &border_image,
-            Rect::from_xywh(
-                -b as f32,
-                -b as f32,
-                (w + 2. * b) as f32,
-                (h + 2. * b) as f32,
-            )
-            .ok_or("Invalid border bounds")?,
+            border,
+            pw,
+            ph,
+            &palette,
+            border_rect,
             placement,
-        );
+        )
+        .is_none()
+        {
+            let mut border_image = pixmap(pw, ph)?;
+            for (pixel, &index) in border_image
+                .data_mut()
+                .chunks_exact_mut(4)
+                .zip(border.iter())
+            {
+                pixel.copy_from_slice(&palette[index as usize]);
+            }
+            border_bitmap(&mut self.sheet, &border_image, border_rect, placement);
+        }
         let image_rect =
             Rect::from_xywh(0., 0., w as f32, h as f32).ok_or("Invalid artwork bounds")?;
-        if composite::draw::<false>(&mut self.sheet, &image, image_rect, placement).is_none() {
+        if composite::draw::<false>(
+            &mut self.sheet,
+            image.data(),
+            image.width() as usize,
+            image.height() as usize,
+            &palette,
+            image_rect,
+            placement,
+        )
+        .is_none()
+        {
             bitmap(&mut self.sheet, &image, image_rect, placement);
         }
         self.footprints.push(Footprint {

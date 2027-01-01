@@ -44,17 +44,22 @@ use tiny_skia::{Pixmap, Rect, Transform};
 
 // The supported sheet transforms are axis-aligned or quarter-turns. Hoist the
 // bicubic indices and weights out of the pixel loop while retaining f32 order.
-pub fn draw<const UNIFORM: bool>(
+// Indexed borders use one byte per pixel: transparent, fill color, or guide.
+// Artwork keeps its original premultiplied RGBA storage.
+pub fn draw<const INDEXED: bool>(
     target: &mut Pixmap,
-    image: &Pixmap,
+    data: &[u8],
+    sw: usize,
+    sh: usize,
+    palette: &[[u8; 4]; 3],
     rect: Rect,
     placement: Transform,
 ) -> Option<()> {
     let local = Transform::from_row(
-        rect.width() / image.width() as f32,
+        rect.width() / sw as f32,
         0.,
         0.,
-        rect.height() / image.height() as f32,
+        rect.height() / sh as f32,
         rect.x(),
         rect.y(),
     );
@@ -68,7 +73,6 @@ pub fn draw<const UNIFORM: bool>(
     }
     let device = rect.transform(placement)?;
     let (w, h) = (target.width() as usize, target.height() as usize);
-    let (sw, sh) = (image.width() as usize, image.height() as usize);
     let (xs, wx) = super::alpha::axis(
         if rotated { h } else { w },
         sw,
@@ -97,6 +101,8 @@ pub fn draw<const UNIFORM: bool>(
     for i in 0..256 {
         lut[i] = i as f32 * norm;
     }
+    #[cfg(target_arch = "wasm32")]
+    let colors = palette.map(|color| color.map(|v| v as f32 * norm));
     for y in top..bottom {
         let ny = ((y * 4 + 4) as i32).min(bq) - ((y * 4) as i32).max(tq);
         if ny <= 0 {
@@ -126,39 +132,36 @@ pub fn draw<const UNIFORM: bool>(
             #[cfg(target_arch = "wasm32")]
             unsafe {
                 if xs[xo + 3] == xs[xo] + 3 {
-                    let first = i32x4_splat(i32::from_le_bytes(
-                        image.data()[(ys[yo] * sw + xs[xo]) * 4..][..4]
-                            .try_into()
-                            .unwrap(),
-                    ));
-                    let mut different = i32x4_splat(0);
-                    let mut bits = i32x4_splat(0);
-                    for j in 0..4 {
-                        let row = v128_load(
-                            image
-                                .data()
-                                .as_ptr()
-                                .add((ys[yo + j] * sw + xs[xo]) * 4)
-                                .cast(),
-                        );
-                        bits = v128_or(bits, row);
-                        if UNIFORM {
-                            different = v128_or(different, v128_xor(row, first));
+                    if INDEXED {
+                        let row = |j: usize| {
+                            i32::from_le_bytes(
+                                data[ys[yo + j] * sw + xs[xo]..][..4].try_into().unwrap(),
+                            )
+                        };
+                        let values = i32x4(row(0), row(1), row(2), row(3));
+                        if !v128_any_true(values) {
+                            continue;
                         }
-                    }
-                    if UNIFORM
-                        && cov == 255
-                        && !v128_any_true(different)
-                        && (i32x4_extract_lane::<0>(first) as u32 >> 24) == 255
-                    {
-                        v128_store32_lane::<0>(
-                            first,
-                            target.data_mut().as_mut_ptr().add((y * w + x) * 4).cast(),
-                        );
-                        continue;
-                    }
-                    if !v128_any_true(v128_and(bits, i32x4_splat(0xff000000u32 as i32))) {
-                        continue;
+                        let first = data[ys[yo] * sw + xs[xo]];
+                        if cov == 255
+                            && first != 0
+                            && !v128_any_true(v128_xor(values, i8x16_splat(first as i8)))
+                        {
+                            target.data_mut()[(y * w + x) * 4..][..4]
+                                .copy_from_slice(&palette[first as usize]);
+                            continue;
+                        }
+                    } else {
+                        let mut bits = i32x4_splat(0);
+                        for j in 0..4 {
+                            bits = v128_or(
+                                bits,
+                                v128_load(data.as_ptr().add((ys[yo + j] * sw + xs[xo]) * 4).cast()),
+                            );
+                        }
+                        if !v128_any_true(v128_and(bits, i32x4_splat(0xff000000u32 as i32))) {
+                            continue;
+                        }
                     }
                 }
             }
@@ -169,10 +172,14 @@ pub fn draw<const UNIFORM: bool>(
             for j in 0..4 {
                 for i in 0..4 {
                     let weight = wx[xo + i] * wy[yo + j];
-                    let offset = (ys[yo + j] * sw + xs[xo + i]) * 4;
+                    let offset = ys[yo + j] * sw + xs[xo + i];
                     #[cfg(not(target_arch = "wasm32"))]
                     {
-                        let p = &image.data()[offset..][..4];
+                        let p = if INDEXED {
+                            &palette[data[offset] as usize]
+                        } else {
+                            &data[offset * 4..][..4]
+                        };
                         for c in 0..4 {
                             color[c] += weight * lut[p[c] as usize];
                         }
@@ -181,9 +188,13 @@ pub fn draw<const UNIFORM: bool>(
                     unsafe {
                         // axis clamps every index to the decoded image. Load exactly
                         // four bytes so the final pixel never reads past the buffer.
-                        let bytes = v128_load32_zero(image.data().as_ptr().add(offset).cast());
-                        let ints = i32x4_extend_low_i16x8(i16x8_extend_low_u8x16(bytes));
-                        let value = f32x4_mul(f32x4_convert_i32x4(ints), f32x4_splat(norm));
+                        let value = if INDEXED {
+                            v128_load(colors[data[offset] as usize].as_ptr().cast())
+                        } else {
+                            let bytes = v128_load32_zero(data.as_ptr().add(offset * 4).cast());
+                            let ints = i32x4_extend_low_i16x8(i16x8_extend_low_u8x16(bytes));
+                            f32x4_mul(f32x4_convert_i32x4(ints), f32x4_splat(norm))
+                        };
                         vector = f32x4_add(vector, f32x4_mul(f32x4_splat(weight), value));
                     }
                 }

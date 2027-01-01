@@ -112,6 +112,29 @@ fn raster_path(
     }
     Ok(image)
 }
+// Masks contain only 0 and 1. Count sixteen pixels with one SIMD bitmask.
+fn mask_count(data: &[u8]) -> usize {
+    let mut count = 0;
+    let mut chunks = data.chunks_exact(16);
+    for chunk in &mut chunks {
+        #[cfg(target_arch = "wasm32")]
+        unsafe {
+            use core::arch::wasm32::*;
+            count +=
+                i8x16_bitmask(i8x16_shl(v128_load(chunk.as_ptr().cast()), 7)).count_ones() as usize;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            count += chunk.iter().map(|&value| value as usize).sum::<usize>();
+        }
+    }
+    count
+        + chunks
+            .remainder()
+            .iter()
+            .map(|&value| value as usize)
+            .sum::<usize>()
+}
 fn agreement(a: &[u8], b: &[u8]) -> f64 {
     let (mut intersection, mut union) = (0usize, 0usize);
     for (&a, &b) in a.iter().zip(b) {
@@ -481,20 +504,31 @@ impl Renderer {
             cut_bounds: bounds(&source),
             ..Check::default()
         };
-        let mut printed = vec![0; width * height];
+        let cut = raster_path(
+            &source,
+            width,
+            height,
+            viewbox(width, height, 0., 0., nw, nh),
+            rule,
+            None,
+        )?;
+        let (mut intersection, mut union) = (0usize, 0usize);
         let native = depth == 8
             && nw == width as f64
             && nh == height as f64
             && image.width() as usize == width
             && image.height() as usize == height;
         if native {
-            for (dst, p) in printed.iter_mut().zip(image.data().chunks_exact(4)) {
-                *dst = u8::from(p[3] > 0);
+            for (&cut, pixel) in cut.data().iter().zip(image.data().chunks_exact(4)) {
+                let printed = u8::from(pixel[3] > 0);
+                intersection += (printed & cut) as usize;
+                union += (printed | cut) as usize;
             }
         } else {
+            union = mask_count(cut.data());
             let sampled = depth == 8
                 && unsafe {
-                    alpha::alpha(
+                    alpha::sample(
                         image.data().as_ptr(),
                         image.width() as usize,
                         image.height() as usize,
@@ -502,7 +536,17 @@ impl Renderer {
                         nh as f32,
                         width,
                         height,
-                        printed.as_mut_ptr(),
+                        |start, end, value| {
+                            if value != 0 {
+                                let covered = if end == start + 1 {
+                                    cut.data()[start] as usize
+                                } else {
+                                    mask_count(&cut.data()[start..end])
+                                };
+                                intersection += covered;
+                                union += end - start - covered;
+                            }
+                        },
                     ) != 0
                 };
             if !sampled {
@@ -514,21 +558,19 @@ impl Renderer {
                         .ok_or("Invalid artwork bounds")?,
                     viewbox(width, height, 0., 0., nw, nh),
                 );
-                for (dst, p) in printed.iter_mut().zip(raster.data().chunks_exact(4)) {
-                    *dst = u8::from(p[3] > 0);
+                for (&cut, pixel) in cut.data().iter().zip(raster.data().chunks_exact(4)) {
+                    if pixel[3] > 0 {
+                        intersection += cut as usize;
+                        union += 1 - cut as usize;
+                    }
                 }
             }
         }
-        let cut = raster_path(
-            &source,
-            width,
-            height,
-            viewbox(width, height, 0., 0., nw, nh),
-            rule,
-            None,
-        )?;
-        check.artwork_path_overlap = agreement(&printed, cut.data());
-        drop(printed);
+        check.artwork_path_overlap = if union == 0 {
+            0.
+        } else {
+            intersection as f64 / union as f64
+        };
         let (w, h, b) = (nw * s.scale_x, nh * s.scale_y, s.border);
         let (pw, ph) = (
             ((w + 2. * b) * 300. / 72.).ceil() as usize,

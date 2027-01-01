@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { PNG } from 'pngjs';
 import { deflateSync } from 'node:zlib';
-import { createRenderer } from '../dist/renderer.js';
+import { createRenderer, compiled } from '../dist/renderer.js';
 import { chunk, png, fixture } from './helpers/png.mjs';
 import { Resvg } from '@resvg/resvg-js';
 import { createStickerPixSheets, graphicGroup } from '../dist/index.js';
@@ -265,5 +265,34 @@ test('Rust PNG inspection matches visibility across depths, alpha rounding and l
     const bytes = png(header, [chunk('IDAT', deflateSync(raw))]);
     assert.equal(inspectPng(bytes), PNG.sync.read(bytes).data.some((a, i) => i % 4 === 3 && a > 0), `${depth}/${alpha}`);
     assert.throws(() => inspectPng(bytes.subarray(0, -1)));
+  }
+});
+
+
+test('artwork overlap does not allocate a second full source mask', () => {
+  const image = new PNG({ width: 4, height: 4 });
+  image.data.fill(255);
+  const bytes = PNG.sync.write(image);
+  const config = Buffer.from(JSON.stringify({ nativeWidth: 1000, nativeHeight: 1000, scaleX: .02, scaleY: .02,
+    transform: [1, 0, 0, 1, 2, 2], border: 1, color: [255, 255, 255], fillRule: 1,
+    cutPath: 'M0 0L1000 0L1000 1000L0 1000Z', x: 0, y: 0, rotation: false }));
+  const wasm = new WebAssembly.Instance(compiled).exports;
+  const png = wasm.alloc(bytes.length), json = wasm.alloc(config.length), state = wasm.create(30, 30);
+  try {
+    assert(png && json && state);
+    new Uint8Array(wasm.memory.buffer, png, bytes.length).set(bytes);
+    new Uint8Array(wasm.memory.buffer, json, config.length).set(config);
+    const before = wasm.memory.buffer.byteLength;
+    assert.equal(wasm.add(state, json, config.length, png, bytes.length), 1);
+    const check = JSON.parse(new TextDecoder().decode(new Uint8Array(wasm.memory.buffer,
+      wasm.response_ptr(state), wasm.response_len(state))));
+    assert.equal(check.artworkPathOverlap, 1);
+    assert.equal(check.borderComponents, 1);
+    assert(wasm.memory.buffer.byteLength - before < 1.5 * 1024 * 1024,
+      'overlap should retain the cut mask without allocating another 1000 by 1000 bitmap');
+  } finally {
+    if (state) wasm.destroy(state);
+    if (png) wasm.free(png, bytes.length);
+    if (json) wasm.free(json, config.length);
   }
 });

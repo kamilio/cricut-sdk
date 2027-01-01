@@ -100,8 +100,25 @@ pub unsafe extern "C" fn alpha(
     h: usize,
     out: *mut u8,
 ) -> u32 {
-    let input = std::slice::from_raw_parts(ptr, sw * sh * 4);
     let output = std::slice::from_raw_parts_mut(out, w * h);
+    sample(ptr, sw, sh, nw, nh, w, h, |start, end, value| {
+        output[start..end].fill(value);
+    })
+}
+
+// Report occupied runs directly when a caller only needs overlap statistics.
+// The exported alpha function above keeps the exact mask-producing interface.
+pub(crate) unsafe fn sample(
+    ptr: *const u8,
+    sw: usize,
+    sh: usize,
+    nw: f32,
+    nh: f32,
+    w: usize,
+    h: usize,
+    mut mark: impl FnMut(usize, usize, u8),
+) -> u32 {
+    let input = std::slice::from_raw_parts(ptr, sw * sh * 4);
     let scale = (w as f32 / nw).min(h as f32 / nh);
     let left = (w as f32 - nw * scale) / 2.;
     let top = (h as f32 - nh * scale) / 2.;
@@ -244,7 +261,7 @@ pub unsafe extern "C" fn alpha(
                     continue;
                 }
                 if total as usize == (last - first) * count * 2 {
-                    output[y * w + start..y * w + end].fill(1);
+                    mark(y * w + start, y * w + end, 1);
                     continue;
                 }
             }
@@ -261,7 +278,7 @@ pub unsafe extern "C" fn alpha(
                     continue;
                 }
                 if total as usize == (last - first) * count * 2 {
-                    output[y * w + x] = 1;
+                    mark(y * w + x, y * w + x + 1, 1);
                     continue;
                 }
                 let cov = if nx == 4 {
@@ -278,7 +295,11 @@ pub unsafe extern "C" fn alpha(
                         value += weight * sample;
                     }
                 }
-                output[y * w + x] = ((value.clamp(0., 1.) * cov) * 255. > 0.5) as u8;
+                mark(
+                    y * w + x,
+                    y * w + x + 1,
+                    ((value.clamp(0., 1.) * cov) * 255. > 0.5) as u8,
+                );
             }
         }
     }

@@ -2,7 +2,8 @@ import { copyFileSync } from "node:fs";
 import { build } from "esbuild";
 
 copyFileSync("src/renderer.wasm", "dist/renderer.wasm");
-// One worker entry avoids loading the protobuf module graph on every preview.
-await build({ entryPoints: ["src/preview-thread.ts"], outfile: "dist/preview-thread.js",
-  bundle: true, platform: "node", format: "esm", target: "node22",
-  banner: { js: 'import { createRequire as bundleRequire } from "node:module"; const require = bundleRequire(import.meta.url);' } });
+// A single CommonJS entry avoids the ESM loader and protobuf module graph in each fresh worker.
+await build({ entryPoints: ["src/preview-thread.ts"], outfile: "dist/preview-thread.cjs",
+  bundle: true, minify: true, platform: "node", format: "cjs", target: "node22",
+  define: { "import.meta.url": "workerModuleUrl" },
+  banner: { js: 'const workerModuleUrl = require("node:url").pathToFileURL(__filename).href;' } });

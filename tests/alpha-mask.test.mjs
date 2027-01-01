@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import {Resvg} from '@resvg/resvg-js';
 import {createAlphaSampler} from './helpers/alpha-sampler.mjs';
@@ -37,6 +38,35 @@ test('2000 seeded random images and scales match Resvg',()=>{
   const data=Buffer.alloc(width*height*4);
   for(let j=0;j<width*height;j++)data[j*4+3]=random()<.85?0:Math.floor(random()*256);
   assert.ok(check({width,height,data,depth:8},nativeWidth,nativeHeight,`random ${i}`));
+ }
+});
+
+test('sampled rows retain exact alpha across clamping, row replacement and large scale changes',()=>{
+ let checked=0;
+ for(const width of [1,3,4,5,17])for(const height of [1,2,3,4,5,31,257]){
+  const data=Buffer.alloc(width*height*4),levels=[0,1,63,64,65,255];
+  for(let y=0;y<height;y++)for(let x=0;x<width;x++){
+   data[(y*width+x)*4+3]=y%7===0?0:y%7===1?255:levels[(x+y)%levels.length];
+  }
+  for(const [sx,sy] of [[.07,.03],[.2,.25],[.99,1.01],[1.01,4.25],[7.5,.125]]){
+   checked+=Number(check({width,height,data,depth:8},width*sx+.125,height*sy+.25,`${width}/${height}/${sx}/${sy}`));
+  }
+ }
+ assert(checked>=150);
+});
+
+test('sampling a tall image does not allocate another full image table',()=>{
+ const bytes=readFileSync(new URL('../dist/renderer.wasm',import.meta.url));
+ const wasm=new WebAssembly.Instance(new WebAssembly.Module(bytes)).exports;
+ const input=wasm.alloc(512*1000*4),output=wasm.alloc(128*250);
+ try{
+  assert(input&&output);
+  const before=wasm.memory.buffer.byteLength;
+  assert.equal(wasm.alpha(input,512,1000,512,1000,128,250,output),1);
+  assert(wasm.memory.buffer.byteLength-before<512*1024,'sampling scratch must remain below 512 KiB');
+ }finally{
+  if(input)wasm.free(input,512*1000*4);
+  if(output)wasm.free(output,128*250);
  }
 });
 

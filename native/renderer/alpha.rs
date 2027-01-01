@@ -123,7 +123,7 @@ pub unsafe extern "C" fn alpha(
         return 0;
     };
     let stride = sw + 1;
-    let Some(len) = stride.checked_mul(sh + 1) else {
+    let Some(len) = stride.checked_mul(sh.min(4)) else {
         return 0;
     };
     let mut integral = Vec::new();
@@ -131,45 +131,7 @@ pub unsafe extern "C" fn alpha(
         return 0;
     }
     integral.resize(len, 0u32);
-    for y in 0..sh {
-        let mut sum = 0;
-        let mut x = 0;
-        #[cfg(target_arch = "wasm32")]
-        {
-            use core::arch::wasm32::*;
-            while x + 4 <= sw {
-                let pixels = v128_load(input.as_ptr().add((y * sw + x) * 4).cast());
-                let alpha = u32x4_shr(pixels, 24);
-                let zero = i32x4_splat(0);
-                let one = i32x4_splat(1);
-                let classes = i32x4_add(
-                    v128_and(u32x4_gt(alpha, zero), one),
-                    v128_and(u32x4_ge(alpha, i32x4_splat(64)), one),
-                );
-                let prefix = i32x4_add(classes, i32x4_shuffle::<3, 4, 5, 6>(zero, classes));
-                let prefix = i32x4_add(prefix, i32x4_shuffle::<2, 3, 4, 5>(zero, prefix));
-                let prefix = i32x4_add(prefix, i32x4_splat(sum as i32));
-                sum = i32x4_extract_lane::<3>(prefix) as u32;
-                let above = v128_load(integral.as_ptr().add(y * stride + x + 1).cast());
-                v128_store(
-                    integral.as_mut_ptr().add((y + 1) * stride + x + 1).cast(),
-                    i32x4_add(prefix, above),
-                );
-                x += 4;
-            }
-        }
-        for x in x..sw {
-            let a = input[(y * sw + x) * 4 + 3];
-            sum += if a == 0 {
-                0
-            } else if a >= 64 {
-                2
-            } else {
-                1
-            };
-            integral[(y + 1) * stride + x + 1] = integral[y * stride + x + 1] + sum;
-        }
-    }
+    let mut row_ids = [usize::MAX; 4];
     let mut lut = [0f32; 256];
     for i in 0..256 {
         lut[i] = i as f32 * (1.0f32 / 255.0);
@@ -193,14 +155,76 @@ pub unsafe extern "C" fn alpha(
     }
     for y in 0..h {
         let yo = y * 4;
-        let firstrow = ys[yo];
-        let lastrow = ys[yo + 3] + 1;
-        let itop = firstrow * stride;
-        let ibottom = lastrow * stride;
         let ny = (((y + 1) * 4) as i32).min(bq) - ((y * 4) as i32).max(tq);
         if ny <= 0 {
             continue;
         }
+        // Keep horizontal prefix sums only for the source rows sampled here.
+        // Four rows suffice even at clamped edges, and old rows are reused as
+        // the sampling window advances. No full-image summed-area buffer.
+        let needed = &ys[yo..yo + 4];
+        let mut slots = [0usize; 4];
+        let mut count = 0;
+        for (index, &line) in needed.iter().enumerate() {
+            if needed[..index].contains(&line) {
+                continue;
+            }
+            let slot = if let Some(slot) = row_ids[..sh.min(4)].iter().position(|&row| row == line)
+            {
+                slot
+            } else {
+                let slot = row_ids[..sh.min(4)]
+                    .iter()
+                    .position(|row| !needed.contains(row))
+                    .unwrap();
+                let mut sum = 0;
+                let mut x = 0;
+                #[cfg(target_arch = "wasm32")]
+                {
+                    use core::arch::wasm32::*;
+                    while x + 4 <= sw {
+                        let pixels = v128_load(input.as_ptr().add((line * sw + x) * 4).cast());
+                        let alpha = u32x4_shr(pixels, 24);
+                        let zero = i32x4_splat(0);
+                        let one = i32x4_splat(1);
+                        let classes = i32x4_add(
+                            v128_and(u32x4_gt(alpha, zero), one),
+                            v128_and(u32x4_ge(alpha, i32x4_splat(64)), one),
+                        );
+                        let prefix = i32x4_add(classes, i32x4_shuffle::<3, 4, 5, 6>(zero, classes));
+                        let prefix = i32x4_add(prefix, i32x4_shuffle::<2, 3, 4, 5>(zero, prefix));
+                        let prefix = i32x4_add(prefix, i32x4_splat(sum as i32));
+                        sum = i32x4_extract_lane::<3>(prefix) as u32;
+                        v128_store(
+                            integral.as_mut_ptr().add(slot * stride + x + 1).cast(),
+                            prefix,
+                        );
+                        x += 4;
+                    }
+                }
+                for x in x..sw {
+                    let a = input[(line * sw + x) * 4 + 3];
+                    sum += if a == 0 {
+                        0
+                    } else if a >= 64 {
+                        2
+                    } else {
+                        1
+                    };
+                    integral[slot * stride + x + 1] = sum;
+                }
+                row_ids[slot] = line;
+                slot
+            };
+            slots[count] = slot * stride;
+            count += 1;
+        }
+        let region = |first: usize, last: usize| -> u32 {
+            slots[..count]
+                .iter()
+                .map(|&row| integral[row + last] - integral[row + first])
+                .sum()
+        };
         let full = (ny * 64
             - if bq >= (y * 4 + 4) as i32 && tq <= (y * 4 + 3) as i32 {
                 1
@@ -215,14 +239,11 @@ pub unsafe extern "C" fn alpha(
             if coverage[start] > 0 && coverage[end - 1] > 0 {
                 let first = xs[start * 4];
                 let last = xs[(end - 1) * 4 + 3] + 1;
-                let total = *integral.get_unchecked(ibottom + last)
-                    + *integral.get_unchecked(itop + first)
-                    - *integral.get_unchecked(itop + last)
-                    - *integral.get_unchecked(ibottom + first);
+                let total = region(first, last);
                 if total == 0 {
                     continue;
                 }
-                if total as usize == (last - first) * (lastrow - firstrow) * 2 {
+                if total as usize == (last - first) * count * 2 {
                     output[y * w + start..y * w + end].fill(1);
                     continue;
                 }
@@ -235,16 +256,11 @@ pub unsafe extern "C" fn alpha(
                 let xo = x * 4;
                 let first = xs[xo];
                 let last = xs[xo + 3] + 1;
-                // axis clamps all coordinates to the image. The integral has an
-                // extra row and column, so these four corners are always in bounds.
-                let total = *integral.get_unchecked(ibottom + last)
-                    + *integral.get_unchecked(itop + first)
-                    - *integral.get_unchecked(itop + last)
-                    - *integral.get_unchecked(ibottom + first);
+                let total = region(first, last);
                 if total == 0 {
                     continue;
                 }
-                if total as usize == (last - first) * (lastrow - firstrow) * 2 {
+                if total as usize == (last - first) * count * 2 {
                     output[y * w + x] = 1;
                     continue;
                 }

@@ -90,7 +90,7 @@ fn raster_path(
     ts: Transform,
     rule: FillRule,
     stroke: Option<f32>,
-) -> Result<Vec<u8>> {
+) -> Result<tiny_skia::Mask> {
     let mut image = tiny_skia::Mask::new(w as u32, h as u32).ok_or("Cannot allocate path mask")?;
     image.fill_path(p, rule, true, ts);
     if let Some(width) = stroke {
@@ -107,7 +107,10 @@ fn raster_path(
             image.fill_path(&outline, FillRule::Winding, true, ts);
         }
     }
-    Ok(image.data().iter().map(|&a| u8::from(a >= 128)).collect())
+    for a in image.data_mut() {
+        *a = u8::from(*a >= 128);
+    }
+    Ok(image)
 }
 fn agreement(a: &[u8], b: &[u8]) -> f64 {
     let (mut intersection, mut union) = (0usize, 0usize);
@@ -524,7 +527,7 @@ impl Renderer {
             rule,
             None,
         )?;
-        check.artwork_path_overlap = agreement(&printed, &cut);
+        check.artwork_path_overlap = agreement(&printed, cut.data());
         drop(printed);
         let (w, h, b) = (nw * s.scale_x, nh * s.scale_y, s.border);
         let (pw, ph) = (
@@ -534,44 +537,47 @@ impl Renderer {
         let ts = viewbox(pw, ph, -b, -b, w + 2. * b, h + 2. * b);
         let shape = path(&tokens, s.scale_x, s.scale_y, None)?;
         let mut border = raster_path(&shape, pw, ph, ts, rule, Some((2. * b) as f32))?;
-        fill_holes(&mut border, pw, ph);
-        let mut footprint = border.clone();
-        check.border_components = components(&border, pw);
+        fill_holes(border.data_mut(), pw, ph);
+        let mut footprint = border.data().to_vec();
+        check.border_components = components(border.data(), pw);
         if let Some(ref text) = s.cached_border_path {
             let p = path(&parse(text)?, 1., 1., Some(1))?;
             check.cached_border_bounds = bounds(&p);
             let cached = raster_path(&p, pw, ph, ts, FillRule::Winding, None)?;
-            for (v, &c) in footprint.iter_mut().zip(&cached) {
+            for (v, &c) in footprint.iter_mut().zip(cached.data()) {
                 *v |= c;
             }
-            check.cached_border_components = components(&cached, pw);
+            check.cached_border_components = components(cached.data(), pw);
             let mut solid = cached.clone();
-            fill_holes(&mut solid, pw, ph);
+            fill_holes(solid.data_mut(), pw, ph);
             check.cached_border_holes = solid != cached;
-            check.cached_border_overlap = Some(agreement(&cached, &border));
+            check.cached_border_overlap = Some(agreement(cached.data(), border.data()));
             border = cached;
         }
         if let Some(ref text) = s.cached_print_path {
             if text == &s.cut_path {
                 check.cached_print_bounds = check.cut_bounds;
-                check.cached_print_overlap = Some(agreement(&cut, &cut));
+                check.cached_print_overlap = Some(agreement(cut.data(), cut.data()));
             } else {
                 let p = path(&parse(text)?, 1., 1., None)?;
                 check.cached_print_bounds = bounds(&p);
                 check.cached_print_overlap = Some(agreement(
-                    &raster_path(
+                    raster_path(
                         &p,
                         width,
                         height,
                         viewbox(width, height, 0., 0., nw, nh),
                         rule,
                         None,
-                    )?,
-                    &cut,
+                    )?
+                    .data(),
+                    cut.data(),
                 ));
             }
         }
+        drop((cut, tokens, source, shape));
         let mut border_image = pixmap(pw, ph)?;
+        let border = border.data();
         for y in 0..ph {
             for x in 0..pw {
                 let i = y * pw + x;

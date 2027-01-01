@@ -1,6 +1,6 @@
 import { crc32, inflateSync } from "node:zlib";
 import { createRequire } from "node:module";
-import { PNG, type PNGWithMetadata } from "pngjs";
+import type { PNGWithMetadata } from "pngjs";
 
 const require = createRequire(import.meta.url);
 const signature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
@@ -52,7 +52,7 @@ function validateRgbaPng(bytes: Buffer) {
 export function readPng(bytes: Buffer): Pick<PNGWithMetadata, "width" | "height" | "depth" | "data"> {
   // Validation's scanline buffer can be collected before native decode.
   const size = validateRgbaPng(bytes);
-  if (!size) return PNG.sync.read(bytes);
+  if (!size) return (require("pngjs") as typeof import("pngjs")).PNG.sync.read(bytes);
   let data: Buffer;
   try {
     const { Transformer } = require("@napi-rs/image") as typeof import("@napi-rs/image");
@@ -61,7 +61,7 @@ export function readPng(bytes: Buffer): Pick<PNGWithMetadata, "width" | "height"
   catch {
     // The native decoder has an allocation limit. Keep PNGjs's supported sizes
     // after strict validation, without exposing that limit to callers.
-    return PNG.sync.read(bytes);
+    return (require("pngjs") as typeof import("pngjs")).PNG.sync.read(bytes);
   }
   if (data.length !== size.width * size.height * 4) throw new Error("Invalid decoded pixel length");
   return { ...size, depth: 8, data };

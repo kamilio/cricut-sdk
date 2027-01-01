@@ -208,42 +208,62 @@ pub unsafe extern "C" fn alpha(
                 0
             }) as f32
             / 255.;
-        for x in 0..w {
-            let nx = coverage[x];
-            if nx == 0 {
-                continue;
-            }
-            let xo = x * 4;
-            let first = xs[xo];
-            let last = xs[xo + 3] + 1;
-            // axis clamps all coordinates to the image. The integral has an
-            // extra row and column, so these four corners are always in bounds.
-            let total = *integral.get_unchecked(ibottom + last)
-                + *integral.get_unchecked(itop + first)
-                - *integral.get_unchecked(itop + last)
-                - *integral.get_unchecked(ibottom + first);
-            if total == 0 {
-                continue;
-            }
-            if total as usize == (last - first) * (lastrow - firstrow) * 2 {
-                output[y * w + x] = 1;
-                continue;
-            }
-            let cov = if nx == 4 {
-                full
-            } else {
-                (nx * ny * 16).min(255) as f32 / 255.
-            };
-            let mut value = 0f32;
-            for j in 0..4 {
-                for k in 0..4 {
-                    let weight = wx[xo + k] * wy[yo + j];
-                    let sample =
-                        lut[*input.get_unchecked((ys[yo + j] * sw + xs[xo + k]) * 4 + 3) as usize];
-                    value += weight * sample;
+        // A uniform support region proves the same answer for the whole run.
+        // Mixed runs retain the exact per-pixel Mitchell sampling below.
+        for start in (0..w).step_by(16) {
+            let end = (start + 16).min(w);
+            if coverage[start] > 0 && coverage[end - 1] > 0 {
+                let first = xs[start * 4];
+                let last = xs[(end - 1) * 4 + 3] + 1;
+                let total = *integral.get_unchecked(ibottom + last)
+                    + *integral.get_unchecked(itop + first)
+                    - *integral.get_unchecked(itop + last)
+                    - *integral.get_unchecked(ibottom + first);
+                if total == 0 {
+                    continue;
+                }
+                if total as usize == (last - first) * (lastrow - firstrow) * 2 {
+                    output[y * w + start..y * w + end].fill(1);
+                    continue;
                 }
             }
-            output[y * w + x] = ((value.clamp(0., 1.) * cov) * 255. > 0.5) as u8;
+            for x in start..end {
+                let nx = coverage[x];
+                if nx == 0 {
+                    continue;
+                }
+                let xo = x * 4;
+                let first = xs[xo];
+                let last = xs[xo + 3] + 1;
+                // axis clamps all coordinates to the image. The integral has an
+                // extra row and column, so these four corners are always in bounds.
+                let total = *integral.get_unchecked(ibottom + last)
+                    + *integral.get_unchecked(itop + first)
+                    - *integral.get_unchecked(itop + last)
+                    - *integral.get_unchecked(ibottom + first);
+                if total == 0 {
+                    continue;
+                }
+                if total as usize == (last - first) * (lastrow - firstrow) * 2 {
+                    output[y * w + x] = 1;
+                    continue;
+                }
+                let cov = if nx == 4 {
+                    full
+                } else {
+                    (nx * ny * 16).min(255) as f32 / 255.
+                };
+                let mut value = 0f32;
+                for j in 0..4 {
+                    for k in 0..4 {
+                        let weight = wx[xo + k] * wy[yo + j];
+                        let sample = lut
+                            [*input.get_unchecked((ys[yo + j] * sw + xs[xo + k]) * 4 + 3) as usize];
+                        value += weight * sample;
+                    }
+                }
+                output[y * w + x] = ((value.clamp(0., 1.) * cov) * 255. > 0.5) as u8;
+            }
         }
     }
     1

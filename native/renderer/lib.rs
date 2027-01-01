@@ -7,9 +7,10 @@ use tiny_skia::{
 mod alpha;
 mod bounds;
 mod composite;
+mod nesting;
 use bounds::bounds;
 mod path;
-use path::path;
+use path::{parse, path};
 
 type Result<T> = std::result::Result<T, String>;
 #[derive(Deserialize)]
@@ -455,7 +456,8 @@ impl Renderer {
         } else {
             FillRule::EvenOdd
         };
-        let source = path(&s.cut_path, 1., 1., None)?;
+        let tokens = parse(&s.cut_path)?;
+        let source = path(&tokens, 1., 1., None)?;
         let mut check = Check {
             pixel_width: image.width(),
             pixel_height: image.height(),
@@ -517,13 +519,13 @@ impl Renderer {
             ((h + 2. * b) * 300. / 72.).ceil() as usize,
         );
         let ts = viewbox(pw, ph, -b, -b, w + 2. * b, h + 2. * b);
-        let shape = path(&s.cut_path, s.scale_x, s.scale_y, None)?;
+        let shape = path(&tokens, s.scale_x, s.scale_y, None)?;
         let mut border = raster_path(&shape, pw, ph, ts, rule, Some((2. * b) as f32))?;
         fill_holes(&mut border, pw, ph);
         let mut footprint = border.clone();
         check.border_components = components(&border, pw);
         if let Some(ref text) = s.cached_border_path {
-            let p = path(text, 1., 1., Some(1))?;
+            let p = path(&parse(text)?, 1., 1., Some(1))?;
             check.cached_border_bounds = bounds(&p);
             let cached = raster_path(&p, pw, ph, ts, FillRule::Winding, None)?;
             for (v, &c) in footprint.iter_mut().zip(&cached) {
@@ -541,7 +543,7 @@ impl Renderer {
                 check.cached_print_bounds = check.cut_bounds;
                 check.cached_print_overlap = Some(agreement(&cut, &cut));
             } else {
-                let p = path(text, 1., 1., None)?;
+                let p = path(&parse(text)?, 1., 1., None)?;
                 check.cached_print_bounds = bounds(&p);
                 check.cached_print_overlap = Some(agreement(
                     &raster_path(

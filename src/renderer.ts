@@ -18,6 +18,7 @@ export type RenderCheck = {
 type Kernel = {
   memory: WebAssembly.Memory;
   inspect_png(input: number, length: number): number;
+  contour_plans(config: number, configLength: number, data: number, dataLength: number, length: number): number;
   alloc(length: number): number;
   free(pointer: number, length: number): void;
   create(width: number, height: number): number;
@@ -100,4 +101,29 @@ export function inspectPng(bytes: Uint8Array): boolean {
     if (!result) throw new Error("Invalid PNG pixel data and checksums");
     return result === 2;
   } finally { wasm.free(pointer, bytes.length); }
+}
+
+/** Deterministic contour search over validated proof masks. */
+export function contourPlans(footprints: { data: Uint8Array; width: number; height: number; widthInches: number; heightInches: number }[],
+  width: number, height: number, maxSheets: number, keepUpright: boolean): { index: number; x: number; y: number; rotation: 0 | 90 }[][][] {
+  const wasm = new WebAssembly.Instance(compiled).exports as Kernel;
+  const json = Buffer.from(JSON.stringify({ footprints: footprints.map(({ width, height, widthInches, heightInches }) =>
+    ({ width, height, widthInches, heightInches })), width, height, maxSheets, keepUpright }));
+  const size = footprints.reduce((n, f) => n + f.data.length, 0);
+  let config = 0, data = 0, length = 0, result = 0, resultLength = 0;
+  try {
+    config = wasm.alloc(json.length) >>> 0; data = wasm.alloc(size) >>> 0; length = wasm.alloc(4) >>> 0;
+    if (!config || !data || !length) throw new RangeError("Cannot allocate contour search input");
+    new Uint8Array(wasm.memory.buffer, config, json.length).set(json);
+    let offset = data;
+    for (const f of footprints) { new Uint8Array(wasm.memory.buffer, offset, f.data.length).set(f.data); offset += f.data.length; }
+    result = wasm.contour_plans(config, json.length, data, size, length) >>> 0;
+    resultLength = new DataView(wasm.memory.buffer).getUint32(length, true);
+    return JSON.parse(new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, result, resultLength)));
+  } finally {
+    if (config) wasm.free(config, json.length);
+    if (data) wasm.free(data, size);
+    if (length) wasm.free(length, 4);
+    if (result) wasm.free(result, resultLength);
+  }
 }

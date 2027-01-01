@@ -1,6 +1,6 @@
 use tiny_skia::{Path, PathBuilder};
 
-enum Token {
+pub enum Token {
     Command(u8),
     Number(f64),
 }
@@ -13,7 +13,7 @@ fn space(c: char) -> bool {
 }
 // Preserve the public M/L/C/Z grammar, including explicit contour closure.
 // Parsing f64 directly avoids the former JS token array and decimal rewrite.
-pub fn path(text: &str, sx: f64, sy: f64, expected: Option<usize>) -> Result<Path, String> {
+pub fn parse(text: &str) -> Result<Vec<Token>, String> {
     if text.is_empty()
         || text
             .chars()
@@ -75,6 +75,10 @@ pub fn path(text: &str, sx: f64, sy: f64, expected: Option<usize>) -> Result<Pat
                 .map_err(|_| error("Malformed or nonfinite cut coordinate"))?,
         ));
     }
+    Ok(tokens)
+}
+
+pub fn path(tokens: &[Token], sx: f64, sy: f64, expected: Option<usize>) -> Result<Path, String> {
     if !matches!(tokens.first(), Some(Token::Command(b'M'))) {
         return Err(error("Cut path must start with M"));
     }

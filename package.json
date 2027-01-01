@@ -30,22 +30,23 @@
   },
   "files": [
     "dist",
-    "skills"
+    "skills",
+    "native/renderer",
+    "scripts/build-renderer.mjs"
   ],
   "scripts": {
-    "build": "tsc && node -e \"require('node:fs').copyFileSync('src/alpha-mask.wasm', 'dist/alpha-mask.wasm')\"",
-    "build:alpha": "node scripts/build-alpha.mjs",
+    "build": "tsc && node -e \"require('node:fs').copyFileSync('src/renderer.wasm', 'dist/renderer.wasm')\"",
     "check": "tsc --noEmit",
     "test": "npm run build && npm run test:types && node --test tests/*.test.mjs",
     "prepare": "npm run build",
     "test:types": "tsc --noEmit --strict --module NodeNext --target ES2022 --skipLibCheck tests/types.ts",
-    "start": "node dist/serve.js"
+    "start": "node dist/serve.js",
+    "build:renderer": "node scripts/build-renderer.mjs"
   },
   "dependencies": {
     "@napi-rs/image": "1.17.1",
     "@poe-platform/safe-bash": "1.0.1173",
     "@poe-platform/safe-fs": "1.0.1173",
-    "@resvg/resvg-js": "2.6.2",
     "classic-level": "^3.0.0",
     "dotenv": "^17.2.1",
     "jpeg-js": "^0.4.4",
@@ -54,8 +55,10 @@
     "toolcraft": "1.0.25"
   },
   "devDependencies": {
+    "@resvg/resvg-js": "2.6.2",
     "@types/node": "^24.0.0",
     "@types/pngjs": "^6.0.5",
+    "binaryen": "123.0.0",
     "typescript": "^5.8.3"
   },
   "engines": {

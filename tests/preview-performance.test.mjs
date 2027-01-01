@@ -6,6 +6,7 @@ import { Resvg } from '@resvg/resvg-js';
 import { createStickerPixSheets, graphicGroup, renderStickerPix } from '../dist/index.js';
 
 const hash = data => createHash('sha256').update(data).digest('hex');
+const pixelHash = bytes => { const png = PNG.sync.read(bytes); assert.equal(png.width, 1134); assert.equal(png.height, 2008); return hash(png.data); };
 function fixture(nativeWidth, nativeHeight, png, cutPath, count = 1, inches = .8) {
   const decoded = PNG.sync.read(png);
   const image = { ImageRootGraphic: graphicGroup('image', [{ GraphicId: 'source', Transform: { A: 1, D: 1 }, Visible: true,
@@ -26,8 +27,8 @@ function renderedPng(width, height, path) {
 // Reproduce CPU/RSS/heap measurements with:
 // node --expose-gc --test tests/preview-performance.test.mjs
 // Timings are diagnostics, not machine-dependent pass/fail thresholds.
-// Golden hashes come from the unoptimized renderer.
-test('repeated native-resolution sheets preserve proof bytes, footprints and reports', t => {
+// Pixel golden hashes come from the pre-Rust renderer at 0dc6718. PNG compression may differ.
+test('repeated native-resolution sheets preserve proof pixels, footprints and reports', t => {
   const path = 'M 120 120 L 1080 120 L 1080 1080 L 120 1080 Z M 400 400 L 800 400 L 800 800 L 400 800 Z';
   const f = fixture(1200, 1200, renderedPng(1200, 1200, path), path, 18);
   globalThis.gc?.();
@@ -35,7 +36,7 @@ test('repeated native-resolution sheets preserve proof bytes, footprints and rep
   for (let i = 0; i < 3; i++) {
     const result = renderStickerPix(f.canvas, f.artwork);
     heap.push(process.memoryUsage().heapUsed);
-    assert.equal(hash(result.png), 'c020208254bf78cec416a1e6c407bd5e70bf16eb8e5979a0c59e2f0bc8744d6e');
+    assert.equal(pixelHash(result.png), 'eb15e0c58d74d74b3e4ac1bddd5c2d1276863dfcafbd63e2a622a7401ddf07b4');
     assert.equal(hash(JSON.stringify(result.report)), '1c81248c34a0745461c3b4ce75c05c5837bf213f4ce8cec826f430baba6c9aa0');
     assert.equal(hash(JSON.stringify(result.footprints.map(f => ({ ...f, data: hash(f.data) })))), 'c07a735a5f31d154ecb35e28bef8ce6a082772fd99d498bda32ce1021bdb5533');
   }
@@ -52,7 +53,7 @@ test('fractional native bounds retain Resvg alpha sampling and byte-offset PNG i
   const path = 'M 0 0 L 200.7 0 L 200.7 112.3 L 0 112.3 Z';
   const f = fixture(200.7, 112.3, padded.subarray(6, 6 + png.length), path);
   const result = renderStickerPix(f.canvas, f.artwork);
-  assert.equal(hash(result.png), '4836e3035ce4206df9c4438fccf5b2de8329134341b79fb275a2ba78f70fb478');
+  assert.equal(pixelHash(result.png), '65ac4896d6399331f8f2146ec98833d618d9cabcf1b7bee4ca4d5f1947e07a42');
   assert.equal(hash(JSON.stringify(result.report)), '7910cceb5027392be7f0b69e590e0059f1db655ecad532aa8d0ff14621bd1228');
 });
 
@@ -63,7 +64,7 @@ test('stored borders retain their magenta guide and nonwhite fill exactly', () =
   f.artwork[0].cachedBorderPath = `M ${r} 0 L ${x} 0 C ${x+k} 0 ${x+r} ${r-k} ${x+r} ${r} L ${x+r} ${y} C ${x+r} ${y+k} ${x+k} ${y+r} ${x} ${y+r} L ${r} ${y+r} C ${r-k} ${y+r} 0 ${y+k} 0 ${y} L 0 ${r} C 0 ${r-k} ${r-k} 0 ${r} 0 Z`;
   const result = renderStickerPix(f.canvas, f.artwork);
   assert.equal(result.report.ok, true);
-  assert.equal(hash(result.png), '0068ebe7bb4e577ec17e425ca37dc616bc01fdcb727f4762361e62e6e5b8bb5d');
+  assert.equal(pixelHash(result.png), '1fe851f8c0ef2c626a0c4d274b46ac35839e193ef273efd628f6f708d9e5e338');
   assert.equal(hash(JSON.stringify(result.report)), '6ac2fd26941523969a71b79c6dda7c970354248c425beccf0fffb06578c68a38');
   assert.equal(hash(result.footprints[0].data), 'd0d347317dddd53ed4e5cb89c9d355af228f574bcb9ff026820a3ff2540dc8d5');
 });
@@ -86,7 +87,7 @@ test('large resampled artwork preserves proof and physical footprint', () => {
   const path = 'M 240 240 L 2160 240 L 2160 2160 L 240 2160 Z M 800 800 L 1600 800 L 1600 1600 L 800 1600 Z';
   const f = fixture(2400, 2400, renderedPng(2400, 2400, path), path, 1, 3.2);
   const result = renderStickerPix(f.canvas, f.artwork);
-  assert.equal(hash(result.png), 'e18a763a782894233a65a25c51e0d07f80a009a9923b912c813ad118957a4b26');
+  assert.equal(pixelHash(result.png), '4bcd92a7bc473a7d81a9733064d193346639b227276dcb7e4ca78730b2ad8073');
   assert.equal(hash(JSON.stringify(result.report)), 'b7528be167a2cbd84a29d6fba00e68a7dbb906689dcb4af42751d516873b0867');
   assert.equal(hash(JSON.stringify(result.footprints.map(f => ({ ...f, data: hash(f.data) })))), 'a94ac147c3b7404f643e9f8edd733cb1a8bf26f20ed2bd75232767ecfd6a8e65');
 });

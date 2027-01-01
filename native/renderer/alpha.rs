@@ -57,7 +57,12 @@ fn near(t: f32) -> f32 {
 fn far(t: f32) -> f32 {
     (t * t) * ((7.0f32 / 18.0) * t - 6.0f32 / 18.0)
 }
-fn axis(n: usize, size: usize, inverse: f32, translate: f32) -> Option<(Vec<usize>, Vec<f32>)> {
+pub(crate) fn axis(
+    n: usize,
+    size: usize,
+    inverse: f32,
+    translate: f32,
+) -> Option<(Vec<usize>, Vec<f32>)> {
     let mut idx = Vec::new();
     idx.try_reserve_exact(n * 4).ok()?;
     idx.resize(n * 4, 0);
@@ -128,7 +133,32 @@ pub unsafe extern "C" fn alpha(
     integral.resize(len, 0u32);
     for y in 0..sh {
         let mut sum = 0;
-        for x in 0..sw {
+        let mut x = 0;
+        #[cfg(target_arch = "wasm32")]
+        {
+            use core::arch::wasm32::*;
+            while x + 4 <= sw {
+                let pixels = v128_load(input.as_ptr().add((y * sw + x) * 4).cast());
+                let alpha = u32x4_shr(pixels, 24);
+                let zero = i32x4_splat(0);
+                let one = i32x4_splat(1);
+                let classes = i32x4_add(
+                    v128_and(u32x4_gt(alpha, zero), one),
+                    v128_and(u32x4_ge(alpha, i32x4_splat(64)), one),
+                );
+                let prefix = i32x4_add(classes, i32x4_shuffle::<3, 4, 5, 6>(zero, classes));
+                let prefix = i32x4_add(prefix, i32x4_shuffle::<2, 3, 4, 5>(zero, prefix));
+                let prefix = i32x4_add(prefix, i32x4_splat(sum as i32));
+                sum = i32x4_extract_lane::<3>(prefix) as u32;
+                let above = v128_load(integral.as_ptr().add(y * stride + x + 1).cast());
+                v128_store(
+                    integral.as_mut_ptr().add((y + 1) * stride + x + 1).cast(),
+                    i32x4_add(prefix, above),
+                );
+                x += 4;
+            }
+        }
+        for x in x..sw {
             let a = input[(y * sw + x) * 4 + 3];
             sum += if a == 0 {
                 0
@@ -186,9 +216,12 @@ pub unsafe extern "C" fn alpha(
             let xo = x * 4;
             let first = xs[xo];
             let last = xs[xo + 3] + 1;
-            let total = integral[ibottom + last] + integral[itop + first]
-                - integral[itop + last]
-                - integral[ibottom + first];
+            // axis clamps all coordinates to the image. The integral has an
+            // extra row and column, so these four corners are always in bounds.
+            let total = *integral.get_unchecked(ibottom + last)
+                + *integral.get_unchecked(itop + first)
+                - *integral.get_unchecked(itop + last)
+                - *integral.get_unchecked(ibottom + first);
             if total == 0 {
                 continue;
             }
@@ -205,7 +238,8 @@ pub unsafe extern "C" fn alpha(
             for j in 0..4 {
                 for k in 0..4 {
                     let weight = wx[xo + k] * wy[yo + j];
-                    let sample = lut[input[(ys[yo + j] * sw + xs[xo + k]) * 4 + 3] as usize];
+                    let sample =
+                        lut[*input.get_unchecked((ys[yo + j] * sw + xs[xo + k]) * 4 + 3) as usize];
                     value += weight * sample;
                 }
             }

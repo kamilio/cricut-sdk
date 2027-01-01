@@ -24,9 +24,13 @@ selection and print/cut execution belong to the phone app.
 
 Requires Node 22.13 or later.
 
-The alpha-mask WebAssembly kernel is checked in, so normal builds need no Rust
-toolchain. After changing `native/alpha-mask/lib.rs`, install Rust 1.96.1 with the
-`wasm32-unknown-unknown` target and run `npm run build:alpha` to regenerate it.
+The Rust renderer is compiled to a checked-in WebAssembly module, so normal
+builds need no Rust toolchain. After changing `native/renderer`, install Rust
+1.96.1 with the `wasm32-unknown-unknown` target and run `npm run build:renderer`.
+The build uses the pinned Binaryen optimizer. Each render owns fresh linear
+memory. Workers share compiled instructions only, never artwork or results.
+The Rust sources include the tiny-skia BSD notices and the MPL-2.0 notice for
+the compatible curve-bounds calculation. They are included in the package.
 
 ```sh
 npm ci

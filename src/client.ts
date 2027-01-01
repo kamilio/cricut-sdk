@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { isDeepStrictEqual } from "node:util";
 import jpeg from "jpeg-js";
 import { readPng } from "./png.js";
+import { inspectPng } from "./renderer.js";
 import { resolveAuth } from "./auth.js";
 import { decodeCanvas, decodeImage, encodeCanvas, processCutPaths } from "./native.js";
 import { validateStickerPix } from "./stickerpix.js";
@@ -131,8 +132,8 @@ export class CricutCloudClient {
   async uploadImage(image: Blob, name: string): Promise<ImageUpload> {
     assert(image.type === "image/png", "Use a PNG for Print Then Cut uploads");
     assert(typeof name === "string" && name.trim(), "Image name is required");
-    const pixels = await validateImage(image);
-    assert(pixels?.data.some((alpha, index) => index % 4 === 3 && alpha > 0), "A sticker image must contain visible pixels; the PNG is fully transparent");
+    const visible = await validateImage(image);
+    assert(visible, "A sticker image must contain visible pixels; the PNG is fully transparent");
     const form = new FormData();
     form.append("image", image, name);
     // The default traces alpha boundaries. trace_option=print produces a rectangular cut path.
@@ -303,6 +304,12 @@ function validatePng(bytes: Buffer) {
   assert(bytes.length >= 33 && bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) &&
     bytes.toString("ascii", 12, 16) === "IHDR" && bytes.readUInt32BE(16) > 0 && bytes.readUInt32BE(20) > 0,
     "The file is not a PNG with valid dimensions");
-  try { return readPng(bytes); }
-  catch { throw new Error("The file is not a PNG with valid pixel data and checksums"); }
+  try {
+    try { return inspectPng(bytes); }
+    catch (error) {
+      // Preserve the prior supported sizes if WASM runs out of address space.
+      if (!(error instanceof RangeError || error instanceof WebAssembly.RuntimeError)) throw error;
+      return readPng(bytes).data.some((alpha, index) => index % 4 === 3 && alpha > 0);
+    }
+  } catch { throw new Error("The file is not a PNG with valid pixel data and checksums"); }
 }

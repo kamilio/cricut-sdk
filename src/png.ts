@@ -1,7 +1,8 @@
 import { crc32, inflateSync } from "node:zlib";
-import { Transformer } from "@napi-rs/image";
+import { createRequire } from "node:module";
 import { PNG, type PNGWithMetadata } from "pngjs";
 
+const require = createRequire(import.meta.url);
 const signature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 
 // Keep other formats and ancillary metadata on PNGjs's existing decode path.
@@ -53,7 +54,10 @@ export function readPng(bytes: Buffer): Pick<PNGWithMetadata, "width" | "height"
   const size = validateRgbaPng(bytes);
   if (!size) return PNG.sync.read(bytes);
   let data: Buffer;
-  try { data = Transformer.once(bytes).rawPixelsSync(); }
+  try {
+    const { Transformer } = require("@napi-rs/image") as typeof import("@napi-rs/image");
+    data = Transformer.once(bytes).rawPixelsSync();
+  }
   catch {
     // The native decoder has an allocation limit. Keep PNGjs's supported sizes
     // after strict validation, without exposing that limit to callers.

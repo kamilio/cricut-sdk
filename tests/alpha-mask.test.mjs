@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {Resvg} from '@resvg/resvg-js';
-import {createAlphaSampler} from '../dist/alpha-mask.js';
+import {createAlphaSampler} from './helpers/alpha-sampler.mjs';
 const sampleAlpha = createAlphaSampler();
 
 function check(pixels,nativeWidth,nativeHeight,label){

@@ -1,0 +1,19 @@
+[package]
+name = "cricut-renderer"
+version = "0.1.0"
+edition = "2021"
+license = "MIT AND BSD-3-Clause AND MPL-2.0"
+[lib]
+path = "lib.rs"
+crate-type = ["cdylib", "rlib"]
+[dependencies]
+kurbo = "=0.9.5"
+tiny-skia = { version = "=0.10.0", default-features = false, features = ["std", "simd"] }
+png = "=0.18.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+[profile.release]
+lto = true
+codegen-units = 1
+opt-level = 3
+strip = true

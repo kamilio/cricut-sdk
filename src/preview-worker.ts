@@ -1,4 +1,5 @@
 import { Worker, isMarkedAsUntransferable } from "node:worker_threads";
+import { compiled } from "./renderer.js";
 import { currentCall, writeTrace } from "./logging.js";
 import type { renderStickerPix, StickerPixArtwork } from "./preview.js";
 import type { Canvas } from "./types.js";
@@ -11,7 +12,7 @@ export function renderStickerPixInWorker(canvas: Canvas, artwork: StickerPixArtw
   const callId = currentCall.getStore(), started = performance.now(), cpu = process.cpuUsage();
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL("./preview-thread.js", import.meta.url), {
-      execArgv: [], env: {}, stdout: true, stderr: true
+      execArgv: [], env: {}, stdout: true, stderr: true, workerData: compiled
     });
     worker.stdout.resume(); worker.stderr.resume();
     let message: PreviewMessage | undefined, failure: unknown, failed = false;

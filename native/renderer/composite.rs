@@ -44,7 +44,12 @@ use tiny_skia::{Pixmap, Rect, Transform};
 
 // The supported sheet transforms are axis-aligned or quarter-turns. Hoist the
 // bicubic indices and weights out of the pixel loop while retaining f32 order.
-pub fn draw(target: &mut Pixmap, image: &Pixmap, rect: Rect, placement: Transform) -> Option<()> {
+pub fn draw<const UNIFORM: bool>(
+    target: &mut Pixmap,
+    image: &Pixmap,
+    rect: Rect,
+    placement: Transform,
+) -> Option<()> {
     let local = Transform::from_row(
         rect.width() / image.width() as f32,
         0.,
@@ -121,6 +126,12 @@ pub fn draw(target: &mut Pixmap, image: &Pixmap, rect: Rect, placement: Transfor
             #[cfg(target_arch = "wasm32")]
             unsafe {
                 if xs[xo + 3] == xs[xo] + 3 {
+                    let first = i32x4_splat(i32::from_le_bytes(
+                        image.data()[(ys[yo] * sw + xs[xo]) * 4..][..4]
+                            .try_into()
+                            .unwrap(),
+                    ));
+                    let mut different = i32x4_splat(0);
                     let mut bits = i32x4_splat(0);
                     for j in 0..4 {
                         let row = v128_load(
@@ -131,6 +142,20 @@ pub fn draw(target: &mut Pixmap, image: &Pixmap, rect: Rect, placement: Transfor
                                 .cast(),
                         );
                         bits = v128_or(bits, row);
+                        if UNIFORM {
+                            different = v128_or(different, v128_xor(row, first));
+                        }
+                    }
+                    if UNIFORM
+                        && cov == 255
+                        && !v128_any_true(different)
+                        && (i32x4_extract_lane::<0>(first) as u32 >> 24) == 255
+                    {
+                        v128_store32_lane::<0>(
+                            first,
+                            target.data_mut().as_mut_ptr().add((y * w + x) * 4).cast(),
+                        );
+                        continue;
                     }
                     if !v128_any_true(v128_and(bits, i32x4_splat(0xff000000u32 as i32))) {
                         continue;

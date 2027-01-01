@@ -302,6 +302,9 @@ fn bitmap(target: &mut Pixmap, image: &Pixmap, rect: Rect, ts: Transform) {
 // Borders contain only transparent pixels and two opaque colors. Uniform
 // bicubic support can be painted directly; edge tiles retain the same sampler.
 fn border_bitmap(target: &mut Pixmap, image: &Pixmap, rect: Rect, ts: Transform) {
+    if composite::draw::<true>(target, image, rect, ts).is_some() {
+        return;
+    }
     let Some(device) = rect.transform(ts) else {
         return;
     };
@@ -607,7 +610,7 @@ impl Renderer {
         );
         let image_rect =
             Rect::from_xywh(0., 0., w as f32, h as f32).ok_or("Invalid artwork bounds")?;
-        if composite::draw(&mut self.sheet, &image, image_rect, placement).is_none() {
+        if composite::draw::<false>(&mut self.sheet, &image, image_rect, placement).is_none() {
             bitmap(&mut self.sheet, &image, image_rect, placement);
         }
         self.footprints.push(Footprint {

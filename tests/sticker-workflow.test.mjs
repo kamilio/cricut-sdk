@@ -259,3 +259,14 @@ test('nesting many copies across two sheets downloads and decodes each exact clo
   assert.equal(f.api.calls.filter(c => c.path === '/-1.png').length, 1);
   assert(p.sheets.every(s => s.report.ok));
 });
+
+test('extraction cannot detach source bytes lent by a custom filesystem adapter', async t => {
+  const f = await fixture(t), borrowed = new Uint8Array(await fs.readFile(f.file)), original = borrowed.slice();
+  const sdk = createCricutSDK({ ...f.api.options, fs: { ...fs,
+    readBytes: async file => file === f.file ? borrowed : fs.readFile(file),
+    exists: async file => { try { await fs.access(file); return true; } catch { return false; } }
+  } });
+  await sdk.stickers.extract({ file: f.file, destination: f.destination });
+  assert.deepEqual(borrowed, original);
+  assert.deepEqual(new Uint8Array(await fs.readFile(join(f.destination, 'source.png'))), original);
+});

@@ -109,11 +109,12 @@ export async function extractStickers(fs: HandlerFs, file: string, destination: 
   assert(fs.readBytes && fs.mkdir && fs.rm, "The filesystem adapter must support binary files and directories");
   await noSymlinks(fs, file); await noSymlinks(fs, dirname(destination));
   const bytes = await fs.readBytes(file), sha256 = hash(bytes);
-  // Write the original before transferring its owned bytes into the worker.
   await fs.mkdir(destination);
   try {
     await fs.writeFile(join(destination, "source.png"), bytes, { flag: "wx" });
-    const result = await extractStickerArtworkInWorker(bytes);
+    // Custom filesystem adapters may lend their backing bytes. Only transfer
+    // our own copy, never detach the source or the adapter's stored file.
+    const result = await extractStickerArtworkInWorker(new Uint8Array(bytes));
     const manifest: StickerManifest = { version: 1, name: options.name ?? basename(file, extname(file)), maxSize: options.maxSize ?? 1.2,
       keepUpright: options.keepUpright ?? false, source: { file: "source.png", sha256, width: result.width, height: result.height, background: result.background },
       warnings: result.warnings, images: [], reviews: [] };

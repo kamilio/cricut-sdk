@@ -23,12 +23,22 @@ revision=$2
 exec 9>/run/lock/cricut-mcp-deploy.lock
 flock -n 9 || { echo 'Another deployment is running.' >&2; exit 1; }
 cd "$release"
+curl --fail --silent --show-error --location \
+  https://nodejs.org/dist/v26.15.0/node-v26.15.0-linux-x64.tar.xz -o node.tar.xz
+printf '%s\n' '8cca2e7a67e8e7d21ba7929638b18c5ad1c77a3229c1105b687dd1522b7c3fc6  node.tar.xz' | sha256sum -c -
+mkdir node
+tar -xJf node.tar.xz --strip-components=1 -C node
+rm node.tar.xz
+export PATH="$release/node/bin:$PATH"
 npm ci --no-audit --no-fund
 npm test
 printf '%s\n' "$revision" > REVISION
 chmod 755 "$release"
 
 previous=$(readlink -f /opt/cricut-mcp)
+if [[ -f /etc/systemd/system/cricut-mcp.service ]]; then
+  cp /etc/systemd/system/cricut-mcp.service previous.service
+fi
 switched=false
 recover() {
   result=$?
@@ -37,6 +47,10 @@ recover() {
       systemctl stop cricut-mcp
       ln -sfn "$previous" /opt/cricut-mcp.next
       mv -Tf /opt/cricut-mcp.next /opt/cricut-mcp
+    fi
+    if [[ -f previous.service ]]; then
+      install -m 644 previous.service /etc/systemd/system/cricut-mcp.service
+      systemctl daemon-reload
     fi
     systemctl start cricut-mcp
     echo 'Deployment failed. Previous release retained.' >&2
@@ -75,6 +89,7 @@ curl --fail --silent --show-error --max-time 15 "${public_url%/mcp}/.well-known/
 [[ $(curl -sS -o /dev/null -w '%{http_code}' --max-time 15 "$public_url") == 401 ]]
 systemctl is-active --quiet cricut-mcp
 trap - EXIT
+rm -f previous.service
 rm -rf -- "$previous"
 printf 'Deployed %s\nMCP: %s\n' "$revision" "$public_url"
 REMOTE

@@ -579,7 +579,7 @@ For a personal VPS, use systemd and Caddy. No Docker or separate database proces
 is needed, and apps share the server's memory without fixed per-app allocations.
 Build the checkout in `/opt/cricut-mcp`, create the `cricut-mcp` system user, put
 the environment settings in a root-readable `/etc/cricut-mcp.env` (mode 0600),
-and install [the systemd unit](deploy/cricut-mcp.service). It uses
+and deploy with the script below, which installs [the systemd unit](deploy/cricut-mcp.service). It uses
 `/var/lib/cricut-mcp` for persistent state and waits for graceful shutdown to
 finish. Provision the account before starting the service. Keep the service
 stopped when running the provisioning command against its SQLite database.
@@ -596,11 +596,12 @@ revision with SSH access as root:
 ./deploy/deploy.sh root@your-server
 ```
 
-The script uploads `HEAD`, installs dependencies and runs the tests in a separate
-release directory while the current service stays running. It then waits for a
+The script uploads `HEAD`, verifies and installs Node 26.15.0 for Linux x64 in that
+release, installs dependencies and runs the tests while the current service stays
+running. The system Node installation is unchanged. It then waits for a
 graceful stop, switches `/opt/cricut-mcp` to the new release, and checks local MCP
 authentication and public HTTPS OAuth discovery. Failed health checks restore
-the previous release. After success the old code is removed. Credentials and
+the previous release and its systemd unit, including its runtime. After success the old code is removed. Credentials and
 workspace data stay in `/var/lib/cricut-mcp` throughout.
 
 The systemd service writes complete MCP request/response traces to

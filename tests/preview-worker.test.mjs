@@ -135,3 +135,13 @@ test('bundled worker retains compatibility decoder errors for malformed PNGs', a
     return true;
   });
 });
+
+test('nesting worker preserves the promised Buffer API for every proof', async () => {
+  const { nestStickerPixInWorker } = await import('../dist/preview-worker.js');
+  const f = fixture(2), before = Buffer.from(f.artwork[0].png);
+  const result = await nestStickerPixInWorker([f.canvas], f.artwork, false);
+  assert(result.previews.length > 0);
+  assert(result.previews.every(Buffer.isBuffer));
+  assert(result.reports.every(report => report.ok));
+  assert.deepEqual(f.artwork[0].png, before);
+});

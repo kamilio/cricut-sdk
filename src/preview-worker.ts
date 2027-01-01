@@ -61,5 +61,8 @@ export function extractStickerArtworkInWorker(bytes: Uint8Array): Promise<Return
   return run({ operation: "extract", bytes }, [bytes]);
 }
 export function nestStickerPixInWorker(canvases: Canvas[], artwork: StickerPixArtwork[], keepUpright: boolean): Promise<ReturnType<typeof nestStickerPixSheets>> {
-  return run({ operation: "nest", canvases, artwork, keepUpright }, artwork.map(a => a.png));
+  return run<ReturnType<typeof nestStickerPixSheets>>({ operation: "nest", canvases, artwork, keepUpright }, artwork.map(a => a.png)).then(result => {
+    result.previews = result.previews.map(png => Buffer.from(png.buffer, png.byteOffset, png.byteLength));
+    return result;
+  });
 }

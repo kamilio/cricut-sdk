@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { decodeCanvas, encodeCanvas, identity } from "./native.js";
 import { STICKERPIX, validateStickerPix, type StickerPlacement } from "./stickerpix.js";
 import { renderStickerPix, type StickerPixArtwork, type StickerFootprint } from "./preview.js";
@@ -15,6 +16,7 @@ export function nestStickerPixSheets(canvases: Canvas[], artwork: StickerPixArtw
   assert(canvases.length > 0 && typeof keepUpright === "boolean", "Supply sheets and a boolean keepUpright constraint");
   const graphics: Graphic[] = [], footprints: StickerFootprint[] = [];
   const baseline: StickerPlacement[][] = [];
+  const initialProofs: ReturnType<typeof renderStickerPix>[] = [];
   for (const canvas of canvases) {
     const geometry = validateStickerPix(canvas);
     assert(geometry.geometryOk, geometry.errors.join("; "));
@@ -24,6 +26,7 @@ export function nestStickerPixSheets(canvases: Canvas[], artwork: StickerPixArtw
     const ids = new Set(children.map(g => g.GraphicId));
     const proof = renderStickerPix(canvas, artwork.filter(a => ids.has(a.graphicId)));
     assert(proof.report.ok, proof.report.errors.join("; "));
+    initialProofs.push(proof);
     baseline.push(proof.report.stickers.map((p, index) => ({ ...p, index: graphics.length + index })));
     graphics.push(...children); footprints.push(...proof.footprints);
   }
@@ -61,7 +64,8 @@ export function nestStickerPixSheets(canvases: Canvas[], artwork: StickerPixArtw
       return decodeCanvas(encodeCanvas(canvas));
     });
     if (packed.some(canvas => !validateStickerPix(canvas).geometryOk)) continue;
-    const proofs = packed.map(canvas => {
+    const proofs = packed.map((canvas, index) => {
+      if (unchanged && isDeepStrictEqual(canvas, canvases[index])) return initialProofs[index];
       const ids = new Set(canvas.CanvasRootGraphic!.GraphicContainer!.Children!.map(g => g.GraphicId));
       return renderStickerPix(canvas, artwork.filter(a => ids.has(a.graphicId)));
     });

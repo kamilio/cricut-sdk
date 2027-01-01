@@ -186,3 +186,19 @@ test('headless clients verify real contour clearance before cloud writes', async
   ]) await assert.rejects(operation(), /contours overlap|clearance/);
   assert.deepEqual(calls, []);
 });
+
+
+test('unchanged normalized sheets reuse their proof within the operation', () => {
+  const f = fixture([rectangle]);
+  f.canvases = f.canvases.map(c => decodeCanvas(encodeCanvas(c)));
+  const original = f.artwork[0].png;
+  let reads = 0;
+  Object.defineProperty(f.artwork[0], 'png', { get() { reads++; return original; } });
+  const result = nestStickerPixSheets(f.canvases, f.artwork, true);
+  const proofReads = reads;
+  assert.equal(result.unchanged, true);
+  const expected = renderStickerPix(result.canvases[0], f.artwork);
+  assert.deepEqual(result.previews, [expected.png]);
+  assert.deepEqual(result.reports, [expected.report]);
+  assert.equal(proofReads, reads - proofReads, 'unchanged sheet should render once');
+});

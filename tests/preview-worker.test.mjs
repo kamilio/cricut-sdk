@@ -120,3 +120,18 @@ test('metrics label shared process resources and correlate only MCP calls', asyn
   await assert.rejects(currentCall.run('preview-failure-call', () => renderStickerPixInWorker(f.canvas, [])));
   assert.equal(lines[1].callId, 'preview-failure-call'); assert.equal(lines[1].outcome, 'error');
 });
+
+test('bundled worker retains compatibility decoder errors for malformed PNGs', async () => {
+  const f = fixture();
+  const broken = Buffer.from(f.artwork[0].png);
+  broken[broken.length - 1] ^= 1;
+  f.artwork[0].png = broken;
+  let expected;
+  try { renderStickerPix(f.canvas, f.artwork); } catch (error) { expected = error; }
+  assert.ok(expected);
+  await assert.rejects(renderStickerPixInWorker(f.canvas, f.artwork), error => {
+    assert.equal(error.name, expected.name);
+    assert.equal(error.message, expected.message);
+    return true;
+  });
+});

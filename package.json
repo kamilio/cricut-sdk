@@ -32,10 +32,11 @@
     "dist",
     "skills",
     "native/renderer",
-    "scripts/build-renderer.mjs"
+    "scripts/build-renderer.mjs",
+    "scripts/build-preview.mjs"
   ],
   "scripts": {
-    "build": "tsc && node -e \"require('node:fs').copyFileSync('src/renderer.wasm', 'dist/renderer.wasm')\"",
+    "build": "tsc && node scripts/build-preview.mjs",
     "check": "tsc --noEmit",
     "test": "npm run build && npm run test:types && node --test tests/*.test.mjs",
     "prepare": "npm run build",
@@ -59,6 +60,7 @@
     "@types/node": "^24.0.0",
     "@types/pngjs": "^6.0.5",
     "binaryen": "123.0.0",
+    "esbuild": "0.28.1",
     "typescript": "^5.8.3"
   },
   "engines": {

@@ -214,16 +214,18 @@ pub fn rgba(bytes: &[u8]) -> Result<Option<(Vec<u8>, u32, u32)>> {
                     2 => above,
                     3 => u16x8_shr(i16x8_add(left, above), 1),
                     _ => {
-                        let pa = i16x8_abs(i16x8_sub(above, upper_left));
-                        let pb = i16x8_abs(i16x8_sub(left, upper_left));
-                        let pc = i16x8_abs(i16x8_sub(
+                        // The nearest Paeth neighbor can be selected without absolute
+                        // differences. Inclusive bounds preserve neighbor-before-c ties.
+                        let lo = u16x8_min(left, above);
+                        let hi = u16x8_max(left, above);
+                        let threshold = i16x8_sub(
+                            i16x8_mul(upper_left, i16x8_splat(3)),
                             i16x8_add(left, above),
-                            i16x8_add(upper_left, upper_left),
-                        ));
+                        );
                         v128_bitselect(
-                            left,
-                            v128_bitselect(above, upper_left, i16x8_le(pb, pc)),
-                            v128_and(i16x8_le(pa, pb), i16x8_le(pa, pc)),
+                            hi,
+                            v128_bitselect(lo, upper_left, i16x8_ge(threshold, hi)),
+                            i16x8_le(threshold, lo),
                         )
                     }
                 };

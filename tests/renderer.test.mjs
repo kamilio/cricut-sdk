@@ -85,6 +85,32 @@ test('RGBA filter blocks preserve flat predictors, byte wraparound and short row
   }
 });
 
+test('Paeth predictor preserves neighboring-byte ties and signed thresholds', () => {
+  const cases = [];
+  for (const a of [0, 1, 2, 31, 127, 128, 254, 255]) {
+    for (const b of [0, 1, 2, 31, 127, 128, 254, 255]) {
+      const lo = Math.min(a, b), hi = Math.max(a, b);
+      const boundaries = [Math.floor((2 * lo + hi) / 3), Math.floor((lo + 2 * hi) / 3)];
+      for (const c of new Set([0, 255, ...boundaries.flatMap(v => [v - 1, v, v + 1])])) {
+        if (c >= 0 && c <= 255) cases.push([a, b, c]);
+      }
+    }
+  }
+  const image = new PNG({ width: 64, height: Math.ceil(cases.length / 32) * 2 });
+  for (let i = 3; i < image.data.length; i += 4) image.data[i] = 255;
+  for (const [i, [a, b, c]] of cases.entries()) {
+    const x = (i % 32) * 2, y = Math.floor(i / 32) * 2;
+    for (const [dx, dy, value] of [[0, 0, c], [1, 0, b], [0, 1, a], [1, 1, 73]]) {
+      image.data.set([value, (value + 85) & 255, (value + 171) & 255, 255], ((y + dy) * image.width + x + dx) * 4);
+    }
+  }
+  const args = input(PNG.sync.write(image, { filterType: 4 }));
+  const expected = reference(...args), actual = renderStickerPix(...args);
+  assert.deepEqual(PNG.sync.read(actual.png).data, PNG.sync.read(expected.png).data);
+  assert.deepEqual(actual.report, expected.report);
+  assert.deepEqual(actual.footprints, expected.footprints);
+});
+
 test('Rust decoder rejects malformed PNG chunks and compressed streams before rendering', () => {
   const { bytes, header, compressed, raw } = fixture();
   const renderer = createRenderer(100, 100);

@@ -69,6 +69,22 @@ test('Rust decoding preserves palette, packed samples, 16-bit, Adam7 and gamma r
   }
 });
 
+test('RGBA filter blocks preserve flat predictors, byte wraparound and short row tails', () => {
+  for (const width of [1, 2, 3, 4, 5, 7, 15, 16, 17, 31, 32, 33]) for (const filterType of [1, 2, 4]) {
+    const image = new PNG({ width, height: 5 });
+    for (let y = 0; y < image.height; y++) for (let x = 0; x < width; x++) {
+      const pixel = y % 3 === 0 ? [37, 81, 213, 255] : y === 2 ? [213, 81, 37, 0] :
+        [(x * 131 + y * 197) & 255, (x * 97 + y * 63) & 255, (x * 53 + y * 149) & 255, [0, 1, 127, 255][(x + y) % 4]];
+      image.data.set(pixel, (y * width + x) * 4);
+    }
+    const args = input(PNG.sync.write(image, { filterType }));
+    const expected = reference(...args), actual = renderStickerPix(...args);
+    assert.deepEqual(PNG.sync.read(actual.png).data, PNG.sync.read(expected.png).data, `${width}/${filterType}`);
+    assert.deepEqual(actual.report, expected.report);
+    assert.deepEqual(actual.footprints, expected.footprints);
+  }
+});
+
 test('Rust decoder rejects malformed PNG chunks and compressed streams before rendering', () => {
   const { bytes, header, compressed, raw } = fixture();
   const renderer = createRenderer(100, 100);

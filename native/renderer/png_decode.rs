@@ -121,7 +121,85 @@ pub fn rgba(bytes: &[u8]) -> Result<Option<(Vec<u8>, u32, u32)>> {
             use core::arch::wasm32::*;
             let mut left = i16x8_splat(0);
             let mut upper_left = i16x8_splat(0);
-            for x in (0..stride).step_by(4) {
+            let mut x = 0;
+            while x < stride {
+                if x % 16 == 0 && x + 16 <= stride {
+                    let above = if y > 0 {
+                        v128_load(raw.as_ptr().add(dst + x - stride).cast())
+                    } else {
+                        i16x8_splat(0)
+                    };
+                    let upper_pixel = i32x4_splat(i32x4_extract_lane::<0>(u8x16_narrow_i16x8(
+                        upper_left,
+                        i16x8_splat(0),
+                    )));
+                    if filter == 1
+                        || filter == 2
+                        || (filter == 4 && i32x4_all_true(i32x4_eq(above, upper_pixel)))
+                    {
+                        let mut pixel = v128_load(raw.as_ptr().add(src + 1 + x).cast());
+                        if filter == 2 {
+                            pixel = i8x16_add(pixel, above);
+                        } else {
+                            // When each upper pixel equals its upper-left neighbor,
+                            // Paeth chooses left. Four RGBA prefix sums then fit in
+                            // one SIMD vector, exactly as for the Sub filter.
+                            let zero = i8x16_splat(0);
+                            pixel = i8x16_add(
+                                pixel,
+                                i8x16_shuffle::<
+                                    0,
+                                    1,
+                                    2,
+                                    3,
+                                    16,
+                                    17,
+                                    18,
+                                    19,
+                                    20,
+                                    21,
+                                    22,
+                                    23,
+                                    24,
+                                    25,
+                                    26,
+                                    27,
+                                >(zero, pixel),
+                            );
+                            pixel = i8x16_add(
+                                pixel,
+                                i8x16_shuffle::<
+                                    0,
+                                    1,
+                                    2,
+                                    3,
+                                    4,
+                                    5,
+                                    6,
+                                    7,
+                                    16,
+                                    17,
+                                    18,
+                                    19,
+                                    20,
+                                    21,
+                                    22,
+                                    23,
+                                >(zero, pixel),
+                            );
+                            let left_pixel = i32x4_splat(i32x4_extract_lane::<0>(
+                                u8x16_narrow_i16x8(left, zero),
+                            ));
+                            pixel = i8x16_add(pixel, left_pixel);
+                        }
+                        v128_store(raw.as_mut_ptr().add(dst + x).cast(), pixel);
+                        left = u16x8_extend_low_u8x16(i32x4_splat(i32x4_extract_lane::<3>(pixel)));
+                        upper_left =
+                            u16x8_extend_low_u8x16(i32x4_splat(i32x4_extract_lane::<3>(above)));
+                        x += 16;
+                        continue;
+                    }
+                }
                 // Every load/store covers exactly one RGBA pixel. Compaction moves
                 // output behind unread input, so this also works on the first row.
                 let above = if y > 0 {
@@ -154,6 +232,7 @@ pub fn rgba(bytes: &[u8]) -> Result<Option<(Vec<u8>, u32, u32)>> {
                 v128_store32_lane::<0>(pixel, raw.as_mut_ptr().add(dst + x).cast());
                 left = u16x8_extend_low_u8x16(pixel);
                 upper_left = above;
+                x += 4;
             }
         }
         #[cfg(not(target_arch = "wasm32"))]

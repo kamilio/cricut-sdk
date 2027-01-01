@@ -454,6 +454,8 @@ impl Renderer {
             png: vec![],
         })
     }
+    // Keep rendering separate from config parsing to reduce first-use WASM compilation.
+    #[inline(never)]
     fn add(&mut self, s: Sticker, png: &[u8]) -> Result<Check> {
         let (image, depth) = decode(png)?;
         let (nw, nh) = (s.native_width, s.native_height);

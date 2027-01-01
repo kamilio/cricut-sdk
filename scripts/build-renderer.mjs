@@ -12,5 +12,7 @@ execFileSync("rustup", ["run", toolchain, "cargo", "build", "--locked", "--relea
 });
 const require = createRequire(import.meta.url);
 const optimizer = join(dirname(require.resolve("binaryen")), "bin/wasm-opt");
+// Large single-caller functions cost more to optimize during the first render.
 execFileSync(process.execPath, [optimizer, "out/renderer-build/wasm32-unknown-unknown/release/cricut_renderer.wasm",
-  "-O3", "--all-features", "-o", "src/renderer.wasm"], { stdio: "inherit" });
+  "-O3", "--all-features", "--one-caller-inline-max-function-size=100",
+  "-o", "src/renderer.wasm"], { stdio: "inherit" });

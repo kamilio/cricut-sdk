@@ -10,6 +10,7 @@ mod composite;
 mod nesting;
 use bounds::bounds;
 mod path;
+mod png_decode;
 use path::{parse, path};
 
 type Result<T> = std::result::Result<T, String>;
@@ -189,7 +190,10 @@ fn components(data: &[u8], w: usize) -> usize {
     }
     count
 }
-fn decode(bytes: &[u8]) -> Result<(Pixmap, u8)> {
+fn decode_pixels(bytes: &[u8]) -> Result<(Vec<u8>, u32, u32, u8)> {
+    if let Some((data, width, height)) = png_decode::rgba(bytes)? {
+        return Ok((data, width, height, 8));
+    }
     let mut decoder = png::Decoder::new(Cursor::new(bytes));
     decoder.set_limits(png::Limits { bytes: usize::MAX });
     decoder.set_transformations(png::Transformations::normalize_to_color8());
@@ -205,7 +209,7 @@ fn decode(bytes: &[u8]) -> Result<(Pixmap, u8)> {
     let info = reader.next_frame(&mut data).map_err(|e| e.to_string())?;
     reader.finish().map_err(|e| e.to_string())?;
     data.truncate(info.buffer_size());
-    let mut rgba = match info.color_type {
+    let rgba = match info.color_type {
         png::ColorType::Rgba => data,
         png::ColorType::Rgb => data
             .chunks_exact(3)
@@ -218,6 +222,10 @@ fn decode(bytes: &[u8]) -> Result<(Pixmap, u8)> {
             .collect(),
         _ => return Err("Unsupported decoded PNG layout".into()),
     };
+    Ok((rgba, info.width, info.height, depth))
+}
+fn decode(bytes: &[u8]) -> Result<(Pixmap, u8)> {
+    let (mut rgba, width, height, depth) = decode_pixels(bytes)?;
     // Exact tiny-skia integer premultiplication, also used by resvg's PNG path.
     let mut pixels = rgba.chunks_exact_mut(16);
     for block in &mut pixels {
@@ -264,7 +272,7 @@ fn decode(bytes: &[u8]) -> Result<(Pixmap, u8)> {
     Ok((
         Pixmap::from_vec(
             rgba,
-            tiny_skia::IntSize::from_wh(info.width, info.height).ok_or("Invalid PNG size")?,
+            tiny_skia::IntSize::from_wh(width, height).ok_or("Invalid PNG size")?,
         )
         .ok_or("Invalid PNG pixels")?,
         depth,
@@ -329,8 +337,8 @@ fn border_bitmap(target: &mut Pixmap, image: &Pixmap, rect: Rect, ts: Transform)
             let Some(tile) = Rect::from_ltrb(
                 (x as f32).max(device.left()),
                 (y as f32).max(device.top()),
-                ((x + 16) as f32).min(device.right()),
-                ((y + 16) as f32).min(device.bottom()),
+                ((x + 16) as f32).min(device.right()).min(right as f32),
+                ((y + 16) as f32).min(device.bottom()).min(bottom as f32),
             ) else {
                 continue;
             };
@@ -824,6 +832,9 @@ pub unsafe extern "C" fn collisions(
 #[no_mangle]
 pub unsafe extern "C" fn inspect_png(input: *const u8, len: usize) -> u32 {
     let inspect = || -> Result<bool> {
+        if let Some((data, _, _)) = png_decode::rgba(std::slice::from_raw_parts(input, len))? {
+            return Ok(data.chunks_exact(4).any(|p| p[3] != 0));
+        }
         let mut decoder = png::Decoder::new(Cursor::new(std::slice::from_raw_parts(input, len)));
         decoder.set_limits(png::Limits { bytes: usize::MAX });
         decoder.set_transformations(png::Transformations::EXPAND);

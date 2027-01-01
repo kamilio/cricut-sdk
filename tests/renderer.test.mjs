@@ -71,11 +71,12 @@ test('Rust decoding preserves palette, packed samples, 16-bit, Adam7 and gamma r
 
 test('Rust decoder rejects malformed PNG chunks and compressed streams before rendering', () => {
   const { bytes, header, compressed, raw } = fixture();
-  const renderer = createRenderer(4, 4);
+  const renderer = createRenderer(100, 100);
   const config = { nativeWidth: 17, nativeHeight: 13, scaleX: 1, scaleY: 1,
-    transform: [1, 0, 0, 1, 0, 0], border: 1, color: [255, 255, 255], fillRule: 1,
+    transform: [1, 0, 0, 1, 20, 20], border: 1, color: [255, 255, 255], fillRule: 1,
     cutPath: 'M 0 0 L 17 0 L 17 13 L 0 13 Z', x: 0, y: 0, rotation: false };
   try {
+    assert.doesNotThrow(() => renderer.add(config, bytes), 'valid PNG control must render successfully');
     for (let length = 0; length < bytes.length; length++) {
       assert.throws(() => renderer.add(config, bytes.subarray(0, length)), `truncation ${length}`);
     }
@@ -98,6 +99,69 @@ test('Rust decoder rejects malformed PNG chunks and compressed streams before re
         assert.throws(() => renderer.add(config, corrupt), `deflate mutation ${i}`);
       }
     }
+  } finally { renderer.dispose(); }
+});
+
+test('PNG inspection rejects bytes and complete images following IEND', async () => {
+  const { inspectPng } = await import('../dist/renderer.js');
+  for (const type of [0, 2, 3, 4, 6]) {
+    const bytes = fixture(8, type).bytes;
+    assert.equal(typeof inspectPng(bytes), 'boolean');
+    for (const tail of [Buffer.from([0]), bytes, chunk('IEND', Buffer.alloc(0))]) {
+      assert.throws(() => inspectPng(Buffer.concat([bytes, tail])), /PNG/);
+    }
+  }
+});
+
+test('strict scanline length and checksum checks cover normalized and interlaced formats', async () => {
+  const { inspectPng } = await import('../dist/renderer.js');
+  for (const type of [0, 2, 3, 4, 6]) for (const interlace of [false, true]) {
+    const { bytes, raw } = fixture(8, type, interlace);
+    const replaceData = data => {
+      const parts = [bytes.subarray(0, 8)];
+      for (let offset = 8; offset < bytes.length;) {
+        const length = bytes.readUInt32BE(offset), end = offset + length + 12;
+        parts.push(bytes.toString('ascii', offset + 4, offset + 8) === 'IDAT'
+          ? chunk('IDAT', data) : bytes.subarray(offset, end));
+        offset = end;
+      }
+      return Buffer.concat(parts);
+    };
+    const badChecksum = deflateSync(raw); badChecksum[badChecksum.length - 1] ^= 1;
+    for (const data of [deflateSync(raw.subarray(0, -1)), deflateSync(Buffer.concat([raw, Buffer.from([0])])), badChecksum]) {
+      assert.throws(() => inspectPng(replaceData(data)), `${type}/${interlace}`);
+    }
+  }
+});
+
+test('animated PNGs retain their default first-frame rendering', () => {
+  const { bytes, header, compressed } = fixture();
+  const animation = Buffer.alloc(8); animation.writeUInt32BE(2);
+  const control = sequence => {
+    const data = Buffer.alloc(26); data.writeUInt32BE(sequence);
+    data.writeUInt32BE(17, 4); data.writeUInt32BE(13, 8);
+    data.writeUInt16BE(1, 20); data.writeUInt16BE(10, 22);
+    return chunk('fcTL', data);
+  };
+  const frame = Buffer.alloc(compressed.length + 4); frame.writeUInt32BE(2); compressed.copy(frame, 4);
+  const animated = png(header, [chunk('acTL', animation), control(0), chunk('IDAT', compressed), control(1), chunk('fdAT', frame)]);
+  const args = input(bytes), expected = renderStickerPix(...args);
+  args[1][0].png = animated;
+  const actual = renderStickerPix(...args);
+  assert.deepEqual(PNG.sync.read(actual.png).data, PNG.sync.read(expected.png).data);
+  assert.deepEqual(actual.report, expected.report);
+  assert.deepEqual(actual.footprints, expected.footprints);
+});
+
+test('border tiles clip to the target instead of writing across rows', () => {
+  const bytes = fixture().bytes, renderer = createRenderer(4, 4);
+  const config = { nativeWidth: 17, nativeHeight: 13, scaleX: 1, scaleY: 1,
+    transform: [1, 0, 0, 1, 0, 0], border: 1, color: [255, 255, 255], fillRule: 1,
+    cutPath: 'M 0 0 L 17 0 L 17 13 L 0 13 Z', x: 0, y: 0, rotation: false };
+  try {
+    assert.doesNotThrow(() => renderer.add(config, bytes));
+    const result = PNG.sync.read(renderer.finish());
+    assert.equal(result.width, 17); assert.equal(result.height, 17);
   } finally { renderer.dispose(); }
 });
 

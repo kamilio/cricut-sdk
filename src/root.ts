@@ -7,10 +7,16 @@ import { apiMap } from "./api-map.js";
 import { decodeCanvas, encodeCanvas, nativeType, nativeCompatibility, NATIVE_SCHEMA_VERSION } from "./native.js";
 import type { Canvas } from "./types.js";
 import { STICKERPIX, createStickerPixSheets, layoutStickerPix, replaceStickerPixImage, validateStickerPix } from "./stickerpix.js";
-import { nestStickerPixSheets } from "./nesting.js";
+import { extractStickers, prepareStickers, saveStickers } from "./sticker-workflow.js";
 
 const id = S.String({ minLength: 1 });
 const file = S.String({ description: "Local file path", minLength: 1 });
+const stickerOptions = {
+  name: S.Optional(S.String({ minLength: 1 })),
+  maxSize: S.Optional(S.Number({ exclusiveMinimum: 0.16, description: "Maximum outer cut side in inches, including the 0.16-inch border; default 1.2" })),
+  quantity: S.Optional(S.Number({ jsonType: "integer", minimum: 1, description: "Copies per extracted design; default 1. Set individual manifest quantities to 0 to exclude designs" })),
+  keepUpright: S.Optional(S.Boolean({ description: "Disable quarter-turn rotation; default false" })),
+};
 async function canvasFile(path: string, fs: HandlerFs): Promise<Canvas> {
   if (extname(path) === ".json") return JSON.parse(await fs.readFile(path, "utf8"));
   assert(fs.readBytes, "The filesystem adapter must support binary reads");
@@ -20,6 +26,13 @@ async function canvasFile(path: string, fs: HandlerFs): Promise<Canvas> {
 export function createRoot(client = new CricutCloudClient()) {
   return defineGroup({ name: "cricut", description: "Cricut Design Space cloud projects and Print Then Cut artwork", children: [
     defineGroup({ name: "stickers", description: "Build and check StickerPix Print + Cut sheets without the desktop app", children: [
+      defineCommand({ name: "extract", description: "Separate PNG artwork into preserved crops, a reusable manifest and numbered review sheets. No cloud writes", positional: ["file", "destination"],
+        params: S.Object({ file, destination: file, ...stickerOptions }), handler: ({ params, fs }) => extractStickers(fs, params.file, params.destination, params) }),
+      defineCommand({ name: "prepare", description: "Extract a PNG or resume a manifest, upload missing crops and contour-nest verified sheets and previews. Does not save cloud projects", positional: ["file", "destination"],
+        params: S.Object({ file, destination: S.Optional(file), ...stickerOptions }), handler: ({ params, fs }) => prepareStickers(client, fs, params.file, params.destination, params) }),
+      defineCommand({ name: "save", description: "Explicitly approve prepared previews, save and verify each cloud project, and return links. Resumes recorded receipts", positional: ["file"],
+        params: S.Object({ file, approve: S.String({ minLength: 1, description: "Approval digest from prepare, supplied after reviewing extraction and sheet previews" }) }),
+        handler: ({ params, fs }) => saveStickers(client, fs, params.file, params.approve) }),
       defineCommand({ name: "requirements", description: "Show verified StickerPix sheet limits and conservative placement clearances", params: S.Object({}), handler: async () => STICKERPIX }),
       defineCommand({ name: "layout", description: "Pack outer cut sizes in inches, trying quarter-turns and multiple arrangements without shrinking", positional: ["file"], params: S.Object({ file: S.String({ minLength: 1, description: 'JSON file containing an array: [{"name":"Sticker","width":1,"height":1.2}]. Sizes include the cut border, in inches.' }) }), handler: async ({ params, fs }) => layoutStickerPix(JSON.parse(await fs.readFile(params.file, "utf8"))) }),
       defineCommand({ name: "check", description: "Check native SDK StickerPix sheet geometry, borders, spacing and print resolution", positional: ["file"], params: S.Object({ file }), handler: async ({ params, fs }) => {
@@ -29,12 +42,12 @@ export function createRoot(client = new CricutCloudClient()) {
         const manifest = JSON.parse(await fs.readFile(params.file, "utf8"));
         assert(Array.isArray(manifest.sheets) && manifest.sheets.length && manifest.sheets.every((p: unknown) => typeof p === "string" && p.length), "Manifest needs native sheet file paths");
         assert(manifest.keepUpright === undefined || typeof manifest.keepUpright === "boolean", "keepUpright must be boolean");
-        const canvases = [], artwork = [];
+        const canvases = [];
         for (const path of manifest.sheets) {
           const canvas = await canvasFile(isAbsolute(path) ? path : join(dirname(params.file), path), fs);
-          canvases.push(canvas); artwork.push(...await client.getStickerPixArtwork(canvas));
+          canvases.push(canvas);
         }
-        const result = nestStickerPixSheets(canvases, artwork, manifest.keepUpright ?? false);
+        const result = await client.nestStickerPix(canvases, manifest.keepUpright ?? false);
         assert(fs.mkdir && fs.rm, "The filesystem adapter must support directories");
         await fs.mkdir(params.destination);
         try {

@@ -11,6 +11,7 @@ export * from "./api-map.js";
 export * from "./stickerpix.js";
 export * from "./nesting.js";
 export { renderStickerPix, type StickerPixArtwork } from "./preview.js";
+export type { StickerManifest, StickerOptions } from "./sticker-workflow.js";
 
 export function createCricutSDK(options: CricutClientOptions & { fs?: HandlerFs } = {}) {
   const commands = createRoot(new CricutCloudClient(options));

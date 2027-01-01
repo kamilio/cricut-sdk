@@ -95,6 +95,74 @@ StickerPix stickers need intent `F459`, a native artboard and individual kiss-cu
 stickers. Its **4 × 7 sticker media** uses a **3.7795 × 6.6929-inch artboard**.
 An A4 attached sheet is incompatible. StickerPix Print is a different machine.
 
+### From a source image to saved projects
+
+```text
+Source PNG → extract → numbered crop review
+                         ↓
+                    prepare → uploaded artwork → contour nesting → verified proofs
+                                                                      ↓
+                                                               approve + save
+                                                                      ↓
+                                                          verified project links
+```
+
+```sh
+# Offline extraction. No manual crop coordinates.
+cricut stickers extract artwork.png stickers --name "Food Court" --max-size 1.2 --output json
+# Inspect stickers/review-1.png and the warnings. Edit names or individual
+# quantities in stickers/manifest.json. Quantity 0 excludes a preserved crop.
+cricut stickers prepare stickers/manifest.json --output json
+# Inspect all returned sheet previews, then explicitly approve that preparation.
+cricut stickers save stickers/manifest.json --approve DIGEST_FROM_PREPARE --output json
+```
+
+`prepare artwork.png stickers --name "Food Court" --max-size 1.2 --quantity 2`
+combines extraction and preparation. It uploads missing crops but does **not**
+save projects. `max-size` means the largest **outer cut side**, including the
+0.08-inch border on each side. The default is 1.2 inches and one copy per design.
+Quarter-turns are allowed unless `--keep-upright` is supplied. Each prepared sheet
+is a separate project. Saved results include verified canvas IDs and opening links.
+
+Extraction uses eight-connected components, conservative detached-detail grouping
+and narrow-join warnings. It preserves faint alpha, small isolated marks and
+enclosed white regions. It accepts transparent PNGs or opaque images with a
+uniform edge background. Only edge-connected background is removed. White artwork
+connected to an identical white background cannot be recovered automatically.
+Touching designs are flagged where detected, not split speculatively. The numbered
+review is required because these geometric heuristics cannot infer artistic intent.
+Complex opaque backgrounds need separate image preparation first. Extraction
+produces RGBA8 crops. It rejects 16-bit sources rather than silently reducing color
+and faint alpha precision. Convert a copy explicitly when that tradeoff is intended.
+
+The manifest keeps source and crop hashes, dimensions, warnings, upload receipts,
+proofs and saved-project receipts. Preparation runs at most four uploads at once,
+records completed uploads immediately, and drains active requests after an error.
+Nesting downloads each exact bitmap reference once across the sheets and uses the
+actual uploaded print artwork and decoded cut paths. Extraction and nesting use
+fresh workers. Pixel analysis uses typed arrays and direct loops, with no added
+algorithm dependencies. Existing PNG codecs and the Rust/WASM renderer are reused.
+
+Repeat `prepare MANIFEST` or `save MANIFEST --approve DIGEST` to resume. Edited
+quantities, sizes or names require preparation and another preview approval.
+Changed crop/source/proof bytes fail validation. Re-extract into a new directory
+when changing the artwork or revising an already saved preparation. A workflow
+is bound to its original Cricut account, checked again on each authenticated request.
+
+A lost upload/create response is recorded as an **unknown outcome**, because
+Cricut provides no idempotency key. Reconcile the image library or My Stuff before
+retrying. Enter the confirmed `imageId`/`imageUuid` on that image or
+`saved: { "canvasId": "...", "legacyCanvasId": 123 }` on that prepared sheet.
+Do not clear an in-flight marker merely to retry a request that might have succeeded.
+If a process crashes, remove `manifest.json.lock` only after confirming that its
+command is no longer running. The CLI checks files before saving but cannot provide
+transactions against unrelated programs editing them simultaneously.
+
+The typed SDK exposes the same `sdk.stickers.extract`, `prepare` and `save`
+commands through `createCricutSDK`, including virtual filesystem adapters.
+
+### Build from existing uploads
+
 ```text
 PNG → images upload → uploaded image IDs
                             ↓

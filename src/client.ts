@@ -7,7 +7,7 @@ import { resolveAuth } from "./auth.js";
 import { decodeCanvas, decodeImage, encodeCanvas, processCutPaths } from "./native.js";
 import { validateStickerPix } from "./stickerpix.js";
 import { stickerCacheLayers, stickerImageLayer, type StickerPixArtwork } from "./preview.js";
-import { renderStickerPixInWorker } from "./preview-worker.js";
+import { renderStickerPixInWorker, nestStickerPixInWorker } from "./preview-worker.js";
 import type { Canvas, CanvasPage, CricutAuth, ImageBody, ImageUpload, NativeRecord, Project, SavedCanvas } from "./types.js";
 
 export const CRICUT_API_URL = "https://apis.cricut.com";
@@ -40,6 +40,16 @@ export class CricutCloudClient {
     this.clientVersion = options.clientVersion || "10.16.114";
     this.timeoutMs = options.timeoutMs;
     assert(this.timeoutMs === undefined || (Number.isSafeInteger(this.timeoutMs) && this.timeoutMs > 0), "timeoutMs must be a positive integer");
+  }
+
+  /** Bind a multi-request workflow to its owner, including refreshed credentials. */
+  forAccount(userUuid: string): CricutCloudClient {
+    return new CricutCloudClient({ fetch: this.fetcher, clientVersion: this.clientVersion, timeoutMs: this.timeoutMs,
+      getAuth: async () => {
+        const auth = await this.getAuth();
+        assert.equal(auth.userUuid, userUuid, "Cricut account changed; resume with the original account");
+        return auth;
+      } });
   }
 
   async request(endpoint: string, options: RequestInit = {}): Promise<Response> {
@@ -195,7 +205,7 @@ export class CricutCloudClient {
     // second full pixel decode on the server's event loop during download.
     const customArtwork = this.getStickerPixArtwork !== defaultArtwork || this.getImageFill !== defaultImageFill;
     const artwork = await (customArtwork ? this.getStickerPixArtwork(canvas) :
-      this.loadStickerPixArtwork(canvas, this.downloadImageFill.bind(this)));
+      this.loadStickerPixArtwork([canvas], this.downloadImageFill.bind(this)));
     // Custom providers retain ownership of their buffers across previews.
     return renderStickerPixInWorker(canvas, customArtwork ?
       artwork.map(entry => ({ ...entry, png: new Uint8Array(entry.png) })) : artwork);
@@ -209,12 +219,24 @@ export class CricutCloudClient {
   }
   /** Fetch exact native bitmap references and decode paths without modifying cloud data. */
   async getStickerPixArtwork(canvas: Canvas): Promise<StickerPixArtwork[]> {
-    return this.loadStickerPixArtwork(canvas, this.getImageFill.bind(this));
+    return this.loadStickerPixArtwork([canvas], this.getImageFill.bind(this));
   }
 
-  private async loadStickerPixArtwork(canvas: Canvas, imageFill: CricutCloudClient["getImageFill"]): Promise<StickerPixArtwork[]> {
-    const geometry = validateStickerPix(canvas);
-    assert(geometry.geometryOk, geometry.errors.join("; "));
+  /** Download once per reference across all sheets, then pack and verify off the host event loop. */
+  async nestStickerPix(canvases: Canvas[], keepUpright = false) {
+    const customArtwork = this.getStickerPixArtwork !== defaultArtwork || this.getImageFill !== defaultImageFill;
+    const artwork: StickerPixArtwork[] = [];
+    if (customArtwork) {
+      for (const canvas of canvases) artwork.push(...(await this.getStickerPixArtwork(canvas)).map(a => ({ ...a, png: new Uint8Array(a.png) })));
+    } else artwork.push(...await this.loadStickerPixArtwork(canvases, this.downloadImageFill.bind(this)));
+    return nestStickerPixInWorker(canvases, artwork, keepUpright);
+  }
+
+  private async loadStickerPixArtwork(canvases: Canvas[], imageFill: CricutCloudClient["getImageFill"]): Promise<StickerPixArtwork[]> {
+    for (const canvas of canvases) {
+      const geometry = validateStickerPix(canvas);
+      assert(geometry.geometryOk, geometry.errors.join("; "));
+    }
     const entries: StickerPixArtwork[] = [], encoded: string[] = [];
     const downloads = new Map<string, { imageId: number; imageUuid: string; fileName: string; entries: StickerPixArtwork[] }>();
     const slots: { entry: StickerPixArtwork; key: "cutPath" | "cachedBorderPath" | "cachedPrintPath" }[] = [];
@@ -223,7 +245,7 @@ export class CricutCloudClient {
       encoded.push(typeof data === "string" ? data : Buffer.from(data).toString("base64"));
       slots.push({ entry, key });
     };
-    for (const g of canvas.CanvasRootGraphic!.GraphicContainer!.Children!) {
+    for (const canvas of canvases) for (const g of canvas.CanvasRootGraphic!.GraphicContainer!.Children!) {
       const layer = stickerImageLayer(g), fill = layer.LayerFill!.FillBitmap!;
       const source = layer.LayerImageDetails?.find(s => s.ImageSourceUuid === fill.ImageSourceUuid);
       const fileName = (fill.PrintMetaData as NativeRecord)?.FileName;

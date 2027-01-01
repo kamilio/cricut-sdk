@@ -30,6 +30,12 @@ sdk.native.encode({ file: 'canvas.json' });
 void listed; void canvas; void link; void paths; void encoded; void paginate;
 
 const nestedSheets = sdk.stickers.nest({ file: 'nest.json', destination: 'nested' });
+const extracted = sdk.stickers.extract({ file: 'art.png', destination: 'stickers', maxSize: 1.2 });
+const prepared = sdk.stickers.prepare({ file: 'art.png', destination: 'stickers', quantity: 2, keepUpright: true });
+const resumed = sdk.stickers.prepare({ file: 'stickers/manifest.json' });
+const savedStickers = sdk.stickers.save({ file: 'stickers/manifest.json', approve: 'reviewed-digest' });
+// @ts-expect-error Saving requires explicit approval of prepared previews.
+sdk.stickers.save({ file: 'stickers/manifest.json' });
 const guardedUpdate = sdk.canvases.update({ id: 'canvas', file: 'edited.pb', expected: 'original.pb' });
 // @ts-expect-error Updates require the original baseline.
 sdk.canvases.update({ id: 'canvas', file: 'edited.pb' });
